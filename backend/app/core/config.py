@@ -1,0 +1,54 @@
+"""Runtime settings, read from environment variables only."""
+
+from functools import lru_cache
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings
+from sqlalchemy import URL
+
+
+class Settings(BaseSettings):
+    atlas_env: str = "development"
+    log_level: str = "INFO"
+
+    postgres_host: str = "postgres"
+    postgres_port: int = 5432
+    postgres_db: str = "atlas"
+    postgres_user: str = "atlas"
+    postgres_password: SecretStr
+
+    redis_host: str = "redis"
+    redis_port: int = 6379
+    redis_password: SecretStr
+
+    minio_endpoint: str = "minio:9000"
+    minio_access_key: str
+    minio_secret_key: SecretStr
+    minio_bucket: str = "atlas-artifacts"
+    minio_secure: bool = False
+
+    # Authentication
+    jwt_secret: SecretStr = Field(min_length=32)
+    access_token_minutes: int = Field(default=60, ge=1, le=1440)
+    registration_enabled: bool = True
+    login_max_attempts: int = Field(default=5, ge=1)
+    login_window_seconds: int = Field(default=900, ge=1)
+
+    # Encrypts stored GitHub tokens and webhook secrets. Not part of backups (see PORTABILITY.md).
+    encryption_key: SecretStr = Field(min_length=32)
+
+    @property
+    def database_url(self) -> URL:
+        return URL.create(
+            "postgresql+psycopg",
+            username=self.postgres_user,
+            password=self.postgres_password.get_secret_value(),
+            host=self.postgres_host,
+            port=self.postgres_port,
+            database=self.postgres_db,
+        )
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

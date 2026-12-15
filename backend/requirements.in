@@ -1,0 +1,12 @@
+fastapi
+uvicorn
+pydantic-settings
+sqlalchemy
+psycopg[binary]
+alembic
+redis
+minio
+argon2-cffi
+PyJWT
+httpx
+cryptography

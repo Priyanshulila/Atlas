@@ -1,0 +1,51 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+secrets/
+
+# Backups contain real data
+backups/*
+!backups/.gitkeep
+
+# Local volumes and generated data
+data/
+volumes/
+.cleanroom/
+*.dump
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Terraform (used from Phase 5)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+*.tfplan
+
+# Kubernetes / cloud credentials
+kubeconfig*
+*.kubeconfig
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

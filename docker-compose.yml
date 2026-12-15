@@ -1,0 +1,177 @@
+name: atlas
+
+x-backend-env: &backend-env
+  ATLAS_ENV: ${ATLAS_ENV:-development}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: ${POSTGRES_DB:-atlas}
+  POSTGRES_USER: ${POSTGRES_USER:-atlas}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/setup first}
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?run scripts/setup first}
+  MINIO_ENDPOINT: minio:9000
+  MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-atlas-admin}
+  MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?run scripts/setup first}
+  MINIO_BUCKET: ${MINIO_BUCKET:-atlas-artifacts}
+  JWT_SECRET: ${JWT_SECRET:?run scripts/setup first}
+  ENCRYPTION_KEY: ${ENCRYPTION_KEY:?run scripts/setup first}
+  ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-60}
+  REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-true}
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-atlas}
+      POSTGRES_USER: ${POSTGRES_USER:-atlas}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/setup first}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging: *logging
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?run scripts/setup first}
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    command: ["sh", "-c", 'exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes']
+    volumes:
+      - redis-data:/data
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging: *logging
+
+  minio:
+    # The official minio/minio image can no longer be pulled. This is Chainguard's build
+    # of the same AGPL server, pinned by digest. See docs/SECURITY.md to change it.
+    image: ${MINIO_IMAGE:-cgr.dev/chainguard/minio@sha256:f6ecf956e424c4c2e1fc441a1066a49bf6fc941712572799185bc9670a595990}
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-atlas-admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run scripts/setup first}
+      MC_CONFIG_DIR: /tmp/.mc
+    volumes:
+      - minio-data:/data
+    ports:
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+    networks: [data, web]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging: *logging
+
+  backend:
+    build:
+      context: ./backend
+      target: runtime
+    image: ${COMPOSE_PROJECT_NAME:-atlas}-backend:local
+    restart: unless-stopped
+    environment: *backend-env
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
+    networks: [data, web]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      minio: { condition: service_healthy }
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    logging: *logging
+
+  frontend:
+    build:
+      context: ./frontend
+      target: runtime
+    image: ${COMPOSE_PROJECT_NAME:-atlas}-frontend:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-8080}:8080"
+    networks: [web]
+    depends_on:
+      backend: { condition: service_healthy }
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    logging: *logging
+
+  # One-off services, only started on request (docker compose run).
+  tools:
+    profiles: ["tools"]
+    image: ${COMPOSE_PROJECT_NAME:-atlas}-backend:local
+    entrypoint: ["python", "-m", "app.tools.backup"]
+    command: []
+    environment:
+      <<: *backend-env
+      FRONTEND_PORT: ${FRONTEND_PORT:-8080}
+      BACKEND_PORT: ${BACKEND_PORT:-8000}
+      MINIO_CONSOLE_PORT: ${MINIO_CONSOLE_PORT:-9001}
+    volumes:
+      - ./backups:/backups
+    networks: [data]
+    depends_on:
+      postgres: { condition: service_healthy }
+      minio: { condition: service_healthy }
+
+  backend-test:
+    profiles: ["test"]
+    build:
+      context: ./backend
+      target: test
+    image: ${COMPOSE_PROJECT_NAME:-atlas}-backend-test:local
+    environment:
+      <<: *backend-env
+      # Destructive tests only run when the project name ends in "-test".
+      ATLAS_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-atlas}
+    networks: [data]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      minio: { condition: service_healthy }
+
+  frontend-test:
+    profiles: ["test"]
+    build:
+      context: ./frontend
+      target: test
+    image: ${COMPOSE_PROJECT_NAME:-atlas}-frontend-test:local
+
+volumes:
+  postgres-data:
+  redis-data:
+  minio-data:
+
+networks:
+  data:
+    internal: true
+  web:
