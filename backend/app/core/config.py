@@ -37,6 +37,19 @@ class Settings(BaseSettings):
     # Encrypts stored GitHub tokens and webhook secrets. Not part of backups (see PORTABILITY.md).
     encryption_key: SecretStr = Field(min_length=32)
 
+    # Host ports used by ATLAS itself (comma separated). Deployed apps may not take them.
+    atlas_reserved_ports: str = ""
+
+    # Build worker limits (see docs/CICD.md).
+    build_timeout_seconds: int = Field(default=1200, ge=10)
+    test_timeout_seconds: int = Field(default=600, ge=10)
+    push_timeout_seconds: int = Field(default=900, ge=10)
+    worker_dir: str = "/work"
+
+    @property
+    def reserved_ports(self) -> set[int]:
+        return {int(p) for p in self.atlas_reserved_ports.split(",") if p.strip().isdigit()}
+
     @property
     def database_url(self) -> URL:
         return URL.create(

@@ -60,7 +60,65 @@ export type GitHubDeployment = {
   updated_at: string;
 };
 
-export type Overview = { projects: number; users: number | null };
+export type PipelineSettings = {
+  image_repo: string;
+  dockerfile: string;
+  context_dir: string;
+  test_command: string | null;
+  auto_build_branch: string | null;
+  container_port: number | null;
+  host_port: number | null;
+  registry_username: string | null;
+  pushes_to_registry: boolean;
+  has_registry_token: boolean;
+  credentials_ok: boolean;
+};
+export type PipelineSettingsInput = Omit<
+  PipelineSettings,
+  "pushes_to_registry" | "has_registry_token" | "credentials_ok"
+>;
+
+export type Build = {
+  id: string;
+  ref: string;
+  commit_sha: string | null;
+  trigger: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+  stage: string | null;
+  tests_ran: boolean;
+  pushed: boolean;
+  image_tag: string | null;
+  image_digest: string | null;
+  error: string | null;
+  queued_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  log: string | null;
+};
+
+export type Deployment = {
+  id: string;
+  build_id: string;
+  kind: "deploy" | "rollback";
+  status: "queued" | "running" | "succeeded" | "failed";
+  is_current: boolean;
+  image: string | null;
+  commit_sha: string | null;
+  ref: string;
+  error: string | null;
+  queued_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  log: string | null;
+};
+
+export type Pipeline = {
+  settings: PipelineSettings | null;
+  worker_online: boolean;
+  current_deployment: Deployment | null;
+};
+
+export type Overview ={ projects: number; users: number | null };
 
 export type ServiceHealth = { status: "up" | "down"; latency_ms: number };
 export type Readiness = {
@@ -176,6 +234,29 @@ export const api = {
     commits: (projectId: string) => request<Commit[]>(`/projects/${projectId}/repository/commits`),
     deployments: (projectId: string) =>
       request<GitHubDeployment[]>(`/projects/${projectId}/repository/deployments`),
+  },
+  pipeline: {
+    get: (id: string) => request<Pipeline>(`/projects/${id}/pipeline`),
+    saveSettings: (id: string, settings: PipelineSettingsInput) =>
+      request<PipelineSettings>(`/projects/${id}/pipeline/settings`, json("PUT", settings)),
+    setRegistryToken: (id: string, token: string | null) =>
+      request<PipelineSettings>(`/projects/${id}/pipeline/registry-token`, json("PUT", { token })),
+    builds: (id: string) => request<Build[]>(`/projects/${id}/pipeline/builds`),
+    build: (id: string, buildId: string) =>
+      request<Build>(`/projects/${id}/pipeline/builds/${buildId}`),
+    startBuild: (id: string, ref: string) =>
+      request<Build>(`/projects/${id}/pipeline/builds`, json("POST", ref ? { ref } : {})),
+    cancelBuild: (id: string, buildId: string) =>
+      request<Build>(`/projects/${id}/pipeline/builds/${buildId}/cancel`, { method: "POST" }),
+    deployments: (id: string) => request<Deployment[]>(`/projects/${id}/pipeline/deployments`),
+    deployment: (id: string, deploymentId: string) =>
+      request<Deployment>(`/projects/${id}/pipeline/deployments/${deploymentId}`),
+    deploy: (id: string, buildId: string) =>
+      request<Deployment>(`/projects/${id}/pipeline/deployments`, json("POST", { build_id: buildId })),
+    rollback: (id: string, deploymentId: string) =>
+      request<Deployment>(`/projects/${id}/pipeline/deployments/${deploymentId}/rollback`, {
+        method: "POST",
+      }),
   },
   project: (id: string) => request<Project>(`/projects/${id}`),
   users: {

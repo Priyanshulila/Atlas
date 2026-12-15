@@ -3,13 +3,15 @@
 A portable, self-hosted DevOps management platform: connect repositories, build and deploy,
 manage containers, infrastructure and clouds, and watch it all from one place.
 
-**Status: Phase 2 (GitHub integration).** Working today: the container stack
+**Status: Phase 3 (CI/CD engine).** Working today: the container stack
 (PostgreSQL, Redis, MinIO), a FastAPI backend with migrations, registration and login, role-based
 access (admin / developer / viewer), project and user management, a dark dashboard, GitHub
-repositories with commit and deployment tracking and signed webhooks, tests, and
+repositories with commit and deployment tracking and signed webhooks, a build worker that builds
+Docker images, runs tests, pushes to ghcr.io and deploys with rollback, tests, and
 backup/restore between computers. Nothing else is built yet; see the [roadmap](#roadmap).
 
 GitHub setup, tokens and webhooks: [docs/GITHUB.md](docs/GITHUB.md).
+Build, push, deploy and rollback (and the Docker-socket risk): [docs/CICD.md](docs/CICD.md).
 
 ## Using it
 
@@ -77,6 +79,7 @@ Replace `.ps1` with `.sh` on Linux/macOS (`-Yes` becomes `--yes`).
 | Run all tests | `scripts\test.ps1` | `bash scripts/test.sh` |
 | Back up | `scripts\backup.ps1` | `bash scripts/backup.sh` |
 | Restore | `scripts\restore.ps1 backups\FILE.tar.gz -Yes` | `bash scripts/restore.sh backups/FILE.tar.gz --yes` |
+| Build worker (off by default) | `scripts\worker.ps1 start` / `stop` / `logs` | `bash scripts/worker.sh start` |
 | Stop (keeps data) | `scripts\cleanup.ps1` | `bash scripts/cleanup.sh` |
 | Delete all data | `scripts\cleanup.ps1 -Volumes -Yes` | `bash scripts/cleanup.sh --volumes --yes` |
 | Also remove images | add `-Images` | add `--images` |
@@ -93,8 +96,9 @@ atlas/
   .env.example         configuration template (.env is generated, never committed)
   backend/             FastAPI app, Alembic migrations, backup tool, tests
   frontend/            React + TypeScript + Vite + Tailwind, nginx image, tests
-  scripts/             setup, test, backup, restore, cleanup (.ps1 and .sh)
-  docs/                architecture, portability, security
+  scripts/             setup, test, backup, restore, cleanup, worker (.ps1 and .sh)
+  docs/                architecture, portability, security, GitHub, CI/CD
+  .github/workflows/   runs ATLAS's own tests on GitHub
   backups/             backup archives (git-ignored)
 ```
 
@@ -105,8 +109,8 @@ atlas/
 | 0 | Foundation, health checks, portability | **done** |
 | 1 | Authentication, dashboard, projects, RBAC | **done** |
 | 2 | GitHub integration | **done** |
-| 3 | CI/CD engine and rollback | next |
-| 4 | Container management | |
+| 3 | CI/CD engine and rollback | **done** |
+| 4 | Container management | next |
 | 5 | Terraform and Ansible | |
 | 6 | AWS, Azure, GCP | |
 | 7 | Kubernetes | |

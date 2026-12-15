@@ -30,7 +30,8 @@
 | `frontend` | UI. Phase 0: a status page that shows real health data. | React, TypeScript, Vite, Tailwind as specified |
 | `backend` | REST API, business logic, migrations, integrations (later phases) | FastAPI gives validation and OpenAPI docs for free |
 | `postgres` | System of record: users, projects, deployments, audit log (later) | Transactions and relational integrity |
-| `redis` | Cache and job queue (from Phase 3) | Fast, ephemeral |
+| `redis` | Login throttling and the worker heartbeat. (The job queue is PostgreSQL, so jobs survive restarts.) | Fast, ephemeral |
+| `worker` (profile `ci`) | Runs queued builds and deployments with git and the Docker CLI. Off by default; uses the Docker socket. | Same backend code, separate image stage, see [CICD.md](CICD.md) |
 | `minio` | Object storage for build artifacts and backups | S3 API, so cloud S3 can replace it later |
 | `tools` (profile) | One-off backup/restore runs, using the backend image | One tested implementation for all operating systems |
 | `backend-test`, `frontend-test` (profile) | Test runners | Tests run in the same images as production |
@@ -40,12 +41,13 @@
 ```
 backend/app/
   main.py            app factory, router registration
-  models.py          SQLAlchemy models: User, Project
+  models.py          SQLAlchemy models: users, projects, repositories, builds, deployments, ...
+  worker.py          build worker entry point (Phase 3)
   core/              settings (env only), logging, security (argon2, JWT)
   api/               HTTP layer: routes, schemas (validation), deps (auth, roles)
   services/          clients, users, projects, ratelimit: business rules, no HTTP
   tools/             command-line entry points: init (migrate + bucket), backup
-backend/alembic/     database migrations (0001 baseline, 0002 users and projects)
+backend/alembic/     database migrations (0001 baseline, 0002 users and projects, 0003 GitHub, 0004 pipeline)
 backend/tests/       unit (no services) and integration (real services)
 ```
 
@@ -87,6 +89,21 @@ core/crypto.py                    Fernet encryption for tokens and webhook secre
 - Tables: `repositories` (one per project, cascade-deleted with it), `commits` (unique per repository and SHA), `github_deployments` (unique per repository and GitHub deployment id).
 - Only `https://api.github.com` is contacted, and the repository name in the URL is validated first (no SSRF, no path tricks).
 
+## CI/CD engine (Phase 3)
+
+```
+api/pipeline.py        /projects/{id}/pipeline/...  settings, builds, deployments, rollback (login + project permissions)
+services/pipeline.py   validation, enqueueing, cancelling, "which version is current" (no Docker here)
+services/runner.py     the steps: clone, build, test, push, deploy, restore. Every command goes through one Executor function
+worker.py              `python -m app.worker`: claims queued jobs from PostgreSQL, heartbeat to Redis
+```
+
+- **The queue is PostgreSQL.** The worker claims a row with `SELECT ... FOR UPDATE SKIP LOCKED`, so several workers would be safe. Deployments are taken before builds so a rollback never waits behind a long build.
+- **Invariants live in the database**, not only in code: a partial unique index allows one queued or running build per project and one queued or running deployment per project; check constraints limit statuses; a unique index on `host_port` stops two projects claiming the same port.
+- **The one running version** is the latest `succeeded` deployment whose `superseded_at` is empty. A successful deployment marks the previous one superseded; a failed one that restored the old version changes nothing.
+- **Testability:** the runner takes the executor as a parameter. Tests use a fake git/Docker that records every command, so the commands, their order, their flags and the absence of secrets in them are asserted without running Docker.
+- Tables: `pipeline_settings` (one per project), `builds`, `deployments`, all cascade-deleted with the project.
+
 ## Planned layout by phase
 
 Only the folders marked "now" exist. The rest are created in the phase that needs them.
@@ -121,9 +138,9 @@ Error details are logged, never returned to the caller.
 
 | Store | Holds | Volume | Backed up? |
 |---|---|---|---|
-| PostgreSQL | All application records: `users`, `projects`, `repositories` (tokens and webhook secrets **encrypted**), `commits`, `github_deployments`, `app_metadata`, `alembic_version`. Redis holds only login-failure counters. | `postgres-data` | **Yes**, `pg_dump` |
+| PostgreSQL | All application records: `users`, `projects`, `repositories` (tokens and webhook secrets **encrypted**), `commits`, `github_deployments`, `pipeline_settings` (registry token **encrypted**), `builds` and `deployments` (with logs), `app_metadata`, `alembic_version`. Redis holds only login-failure counters and the worker heartbeat. Docker images and deployed containers live in Docker, not here. | `postgres-data` | **Yes**, `pg_dump` |
 | MinIO | Uploaded and generated files in bucket `atlas-artifacts` | `minio-data` | **Yes**, every object |
-| Redis | Cache and queue state. Persistence (AOF) is on only so a restart is quick. | `redis-data` | **No**. Cache can be rebuilt; once Phase 3 queues jobs, unfinished jobs are lost on restore, which is acceptable because they are re-queued from PostgreSQL state. |
+| Redis | Cache and queue state. Persistence (AOF) is on only so a restart is quick. | `redis-data` | **No**. Nothing in it needs keeping: the job queue is in PostgreSQL, and the heartbeat reappears when the worker runs. |
 | Prometheus (Phase 8) | Metric time series | own volume | No. Disposable history. |
 | Loki (Phase 8) | Centralised logs | own volume | No. Disposable history. |
 | `.env` | Passwords | file | **No**, by design; see [PORTABILITY.md](PORTABILITY.md) |

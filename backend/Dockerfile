@@ -19,6 +19,15 @@ COPY tests ./tests
 USER atlas
 CMD ["pytest", "-p", "no:cacheprovider"]
 
+# The build worker needs git and the Docker client. It is a separate stage so the API image
+# does not carry them. It runs as root only so it can use the Docker socket (see docs/CICD.md).
+FROM base AS worker
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git ca-certificates docker-cli docker-buildx \
+ && rm -rf /var/lib/apt/lists/* \
+ && mkdir /work
+CMD ["python", "-m", "app.worker"]
+
 FROM base AS runtime
 USER atlas
 EXPOSE 8000

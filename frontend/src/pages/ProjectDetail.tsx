@@ -10,6 +10,7 @@ import {
   type Repository,
 } from "../api";
 import { Button, Card, ErrorText, Field, errorMessage } from "../ui";
+import PipelineSection from "./Pipeline";
 
 const STATE_COLOR: Record<string, string> = {
   success: "text-emerald-400",
@@ -359,6 +360,12 @@ export default function ProjectDetailPage({ projectId }: { projectId: string }) 
               </ul>
             )}
           </section>
+
+          <PipelineSection
+            projectId={projectId}
+            canEdit={canEdit}
+            defaultBranch={repository.default_branch}
+          />
         </>
       )}
     </div>

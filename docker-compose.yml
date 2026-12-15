@@ -19,6 +19,12 @@ x-backend-env: &backend-env
   ENCRYPTION_KEY: ${ENCRYPTION_KEY:?run scripts/setup first}
   ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-60}
   REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-true}
+  # Deployed apps may not use the ports ATLAS itself listens on.
+  ATLAS_RESERVED_PORTS: "${FRONTEND_PORT:-8080},${BACKEND_PORT:-8000},${MINIO_CONSOLE_PORT:-9001}"
+  # Build worker limits, in seconds.
+  BUILD_TIMEOUT_SECONDS: ${BUILD_TIMEOUT_SECONDS:-1200}
+  TEST_TIMEOUT_SECONDS: ${TEST_TIMEOUT_SECONDS:-600}
+  PUSH_TIMEOUT_SECONDS: ${PUSH_TIMEOUT_SECONDS:-900}
 
 x-logging: &logging
   driver: json-file
@@ -123,6 +129,30 @@ services:
       interval: 10s
       timeout: 5s
       retries: 6
+    logging: *logging
+
+  # Builds, tests, pushes and deploys. Off by default because it can use the Docker socket,
+  # which is as powerful as root on this computer. Start it with scripts/worker (see docs/CICD.md).
+  worker:
+    profiles: ["ci"]
+    build:
+      context: ./backend
+      target: worker
+    image: ${COMPOSE_PROJECT_NAME:-atlas}-worker:local
+    restart: unless-stopped
+    user: "0:0"
+    environment: *backend-env
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    tmpfs:
+      - /work:size=4g
+      - /tmp:size=256m
+    networks: [data, web]
+    depends_on:
+      backend: { condition: service_healthy }
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
     logging: *logging
 
   # One-off services, only started on request (docker compose run).

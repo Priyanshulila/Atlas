@@ -13,6 +13,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -116,6 +117,101 @@ class GitHubDeployment(Base):
     creator: Mapped[str | None] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class PipelineSettings(Base):
+    """How a project is built, tested, pushed and run. One row per project."""
+
+    __tablename__ = "pipeline_settings"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), unique=True
+    )
+    # "ghcr.io/owner/name" is pushed to GitHub's registry; a bare "name" stays on this machine.
+    image_repo: Mapped[str] = mapped_column(String(200))
+    dockerfile: Mapped[str] = mapped_column(String(200), default="Dockerfile", server_default="Dockerfile")
+    context_dir: Mapped[str] = mapped_column(String(200), default=".", server_default=".")
+    test_command: Mapped[str | None] = mapped_column(String(500))
+    auto_build_branch: Mapped[str | None] = mapped_column(String(250))
+    container_port: Mapped[int | None] = mapped_column()
+    host_port: Mapped[int | None] = mapped_column()
+    registry_username: Mapped[str | None] = mapped_column(String(100))
+    registry_token_encrypted: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class Build(Base):
+    __tablename__ = "builds"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')", name="ck_builds_status"
+        ),
+        # At most one unfinished build per project.
+        Index(
+            "uq_builds_one_active",
+            "project_id",
+            unique=True,
+            postgresql_where=text("status IN ('queued', 'running')"),
+        ),
+        Index("ix_builds_project_queued", "project_id", "queued_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    ref: Mapped[str] = mapped_column(String(250))  # branch name or commit SHA that was asked for
+    commit_sha: Mapped[str | None] = mapped_column(String(64))  # what was actually built
+    trigger: Mapped[str] = mapped_column(String(20))  # "manual" or "webhook"
+    triggered_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    status: Mapped[str] = mapped_column(String(20), default="queued", server_default="queued")
+    stage: Mapped[str | None] = mapped_column(String(20))  # clone / build / test / push
+    tests_ran: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    pushed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    image_tag: Mapped[str | None] = mapped_column(String(300))
+    image_digest: Mapped[str | None] = mapped_column(String(300))  # "repo@sha256:..." once pushed
+    error: Mapped[str | None] = mapped_column(String(500))
+    log: Mapped[str] = mapped_column(Text, default="", server_default="")
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Deployment(Base):
+    """A container started by ATLAS from a successful build. A rollback is a deployment too."""
+
+    __tablename__ = "deployments"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('queued', 'running', 'succeeded', 'failed')", name="ck_deployments_status"
+        ),
+        CheckConstraint("kind IN ('deploy', 'rollback')", name="ck_deployments_kind"),
+        Index(
+            "uq_deployments_one_active",
+            "project_id",
+            unique=True,
+            postgresql_where=text("status IN ('queued', 'running')"),
+        ),
+        Index("ix_deployments_project_queued", "project_id", "queued_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    build_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("builds.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(20))
+    triggered_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    status: Mapped[str] = mapped_column(String(20), default="queued", server_default="queued")
+    # The one running version has status "succeeded" and no superseded_at.
+    superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error: Mapped[str | None] = mapped_column(String(500))
+    log: Mapped[str] = mapped_column(Text, default="", server_default="")
+    queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    build: Mapped[Build] = relationship(lazy="joined")
 
 
 # Project names are unique regardless of letter case.

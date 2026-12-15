@@ -145,6 +145,84 @@ class GitHubDeploymentOut(BaseModel):
     updated_at: datetime
 
 
+class PipelineSettingsIn(BaseModel):
+    image_repo: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    dockerfile: Annotated[str, StringConstraints(max_length=200)] = "Dockerfile"
+    context_dir: Annotated[str, StringConstraints(max_length=200)] = "."
+    test_command: Annotated[str, StringConstraints(max_length=500)] | None = None
+    auto_build_branch: Annotated[str, StringConstraints(max_length=250)] | None = None
+    container_port: int | None = None
+    host_port: int | None = None
+    registry_username: Annotated[str, StringConstraints(max_length=100)] | None = None
+
+
+class PipelineSettingsOut(BaseModel):
+    image_repo: str
+    dockerfile: str
+    context_dir: str
+    test_command: str | None
+    auto_build_branch: str | None
+    container_port: int | None
+    host_port: int | None
+    registry_username: str | None
+    pushes_to_registry: bool
+    has_registry_token: bool
+    credentials_ok: bool
+
+
+class RegistryToken(BaseModel):
+    token: Annotated[str, StringConstraints(min_length=10, max_length=500, strip_whitespace=True)] | None
+
+
+class StartBuild(BaseModel):
+    ref: Annotated[str, StringConstraints(max_length=250, strip_whitespace=True)] | None = None
+
+
+class StartDeployment(BaseModel):
+    build_id: uuid.UUID
+
+
+class BuildOut(BaseModel):
+    id: uuid.UUID
+    ref: str
+    commit_sha: str | None
+    trigger: str
+    status: str
+    stage: str | None
+    tests_ran: bool
+    pushed: bool
+    image_tag: str | None
+    image_digest: str | None
+    error: str | None
+    queued_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    # Only for people who can change the project: logs can contain anything the build printed.
+    log: str | None = None
+
+
+class DeploymentOut(BaseModel):
+    id: uuid.UUID
+    build_id: uuid.UUID
+    kind: str
+    status: str
+    is_current: bool
+    image: str | None
+    commit_sha: str | None
+    ref: str
+    error: str | None
+    queued_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    log: str | None = None
+
+
+class PipelineOut(BaseModel):
+    settings: PipelineSettingsOut | None
+    worker_online: bool
+    current_deployment: DeploymentOut | None
+
+
 class Overview(BaseModel):
     projects: int
     users: int | None

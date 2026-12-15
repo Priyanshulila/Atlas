@@ -57,5 +57,5 @@ Send the key by a private channel, never through Git.
 
 - One repository per project; GitHub.com only (no Enterprise Server).
 - ATLAS does not create webhooks on GitHub for you; the steps above are manual on purpose, because that needs a public address and a token with admin rights.
-- Deployments shown here are the ones GitHub knows about (for example from GitHub Actions environments). ATLAS's own build-and-deploy history arrives in Phase 3.
+- Deployments shown here are the ones GitHub knows about (for example from GitHub Actions environments). ATLAS's own build-and-deploy history is separate: see [CICD.md](CICD.md). A push webhook can also start a build there.
 - Sync reads one page of results (30 commits, 10 deployments).

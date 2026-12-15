@@ -17,15 +17,15 @@ require_env
 if $volumes && ! $yes; then
   die "--volumes permanently deletes the database, Redis and MinIO data. Add --yes to confirm."
 fi
-args=(--profile tools --profile test down --remove-orphans)
+args=(--profile tools --profile test --profile ci down --remove-orphans)
 if $volumes; then args+=(--volumes); fi
 docker compose "${args[@]}"
 
 if $images; then
   project="${COMPOSE_PROJECT_NAME:-atlas}"
-  for suffix in backend frontend backend-test frontend-test; do
+  for suffix in backend worker frontend backend-test frontend-test; do
     image="${project}-${suffix}:local"
     if [ -n "$(docker image ls -q "$image")" ]; then docker image rm "$image" >/dev/null; fi
   done
 fi
-echo "Cleanup complete."
+echo "Cleanup complete. Apps that ATLAS deployed (containers named atlas-app-*) keep running; stop them with docker stop."

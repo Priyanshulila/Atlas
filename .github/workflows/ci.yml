@@ -1,0 +1,20 @@
+# Runs ATLAS's own test suite on GitHub. It needs no secrets and can only read the repository.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # Builds the test images and runs the frontend and backend suites in a throw-away
+      # Compose project. setup generates a temporary .env with random secrets.
+      - run: bash scripts/test.sh

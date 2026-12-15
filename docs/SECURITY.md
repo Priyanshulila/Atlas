@@ -39,6 +39,23 @@ Known risks in Phase 0, what is done about them, and what is left.
 | Webhook endpoint exposed through a tunnel | Documented: use a tunnel only while needed | |
 | Lost key after restore | Detected: the UI shows a warning and refuses to use unreadable tokens. Nothing is silently sent as garbage. | |
 
+## CI/CD engine (Phase 3)
+
+| Risk | Handling | Left to do |
+|---|---|---|
+| **Docker socket is root on the host** | The worker is opt-in (`scripts/worker`), has all capabilities dropped, `no-new-privileges` and a read-only filesystem. The API container has no Docker access at all. Only the worker holds the socket. | A socket proxy limited to the calls ATLAS needs (Phase 4) |
+| Building a malicious repository | **Not preventable.** A Dockerfile's `RUN` lines run on your Docker daemon. Docs say: only build code you trust. Building needs admin or project-owner rights. | Rootless Docker / a dedicated build VM for anything less trusted |
+| Tests escaping or calling out | Test containers: no network, `--cap-drop ALL`, `no-new-privileges`, memory/CPU/process limits, removed after the run and on timeout | A seccomp profile |
+| ATLAS secrets reaching build or test code | Child processes get only `PATH`, `LANG`, `TZ` and `DOCKER_HOST` plus what a step needs. Not the database password, JWT secret or encryption key (asserted in tests: no secret in any command). | |
+| Registry and GitHub tokens | Encrypted at rest. Git token passed by environment variable, registry token by `--password-stdin` into a throw-away `DOCKER_CONFIG`. Never on a command line. Removed from logs, including the base64 form of the git header (tested with a step that prints the token). | Short-lived tokens or GitHub App credentials |
+| Argument injection through settings | Commands are argument lists, never shell strings. Branch/commit names must start with a letter or digit (so `--upload-pack=...` is refused); paths must be relative, free of `..`, and a symlink pointing out of the checkout is refused (tested). Image names are a strict pattern with only `ghcr.io` as a registry. | |
+| Secrets in logs shown to others | Logs are only returned to people who can change the project; viewers get status only. Redaction covers ATLAS's own tokens, **not** secrets that your code prints. | |
+| A deployed app attacking the host or ATLAS | Deployed containers: no privileged mode, no mounts, all capabilities dropped, `no-new-privileges`, 512 MB / 1 CPU / 256 processes, published on `127.0.0.1` only, and not attached to ATLAS's networks | Network policy between deployed apps |
+| Port hijacking | ATLAS's own ports and ports below 1024 are refused; one port per project (unique index) | |
+| Runaway builds | Time limits per step (20/10/15 minutes), log cap (300 KB), one unfinished build per project (database-enforced) | Disk quotas for images and build cache |
+| Forged "build now" via webhook | Only a correctly signed push to the exact configured branch queues a build, of exactly the pushed commit. Deleted branches (all-zero commit) and tags are ignored. | |
+| Rollback to an image that changed | Pushed images are deployed by digest, not by tag | Signing images (Phase 9) |
+
 ## Network exposure
 
 | Risk | Handling |
@@ -63,5 +80,5 @@ Left: TLS (needed before anything leaves localhost), rate limiting and CORS (Pha
 3. **No TLS.** Localhost only.
 4. **Backups are unencrypted** (see above).
 5. **LocalStack.** The Phase 6 plan named LocalStack. Its free edition was announced to require an account token (verify the current terms), which would conflict with "no mandatory paid or account-bound services". Phase 6 will use Moto (AWS), Azurite (Azure) and fake-gcs-server (GCP) instead, unless you decide otherwise.
-6. **Docker socket (Phase 4).** Managing containers means giving ATLAS access to the Docker socket, which is root-equivalent on the host. Phase 4 will restrict it to containers labelled as project-owned, through a socket proxy.
+6. **Docker socket.** The Phase 3 worker already uses it (see the table above). Phase 4 will restrict what ATLAS can do with it to containers labelled as project-owned, through a socket proxy.
 7. **Terraform and cloud credentials (Phases 5-6)** must only ever be your personal accounts, and are never stored in plain text.

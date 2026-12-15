@@ -14,10 +14,12 @@ generated fresh on the new machine. Nothing else is needed.
 | Redis and Prometheus/Loki data | Not moved | Rebuildable, see [ARCHITECTURE.md](ARCHITECTURE.md#where-data-lives) |
 | `.env` and passwords | **Not moved** | New random secrets are generated on the new machine. Optionally copy `ENCRYPTION_KEY` by hand (below). |
 | Docker volumes | **Never copied or committed** | Rebuilt by restore |
+| Build/deployment history, pipeline settings | Backup archive (PostgreSQL) | The ghcr.io token in it is encrypted with `ENCRYPTION_KEY` |
+| Docker images and running deployed apps | **Not moved** | Pushed images can be pulled again by digest; local-only images must be rebuilt. Deployed apps are started again by pressing **Deploy** on the new computer ([CICD.md](CICD.md)). The build worker is off by default and must be started there with `scripts/worker`. |
 
 Why not move `.env`? Passwords are only needed to open the databases, and restore creates them anew
 under the new passwords (`--no-owner --no-privileges`). The exception is **`ENCRYPTION_KEY`**: GitHub
-tokens and webhook secrets in the backup are encrypted with it. To keep them working, copy that one
+tokens, registry tokens and webhook secrets in the backup are encrypted with it. To keep them working, copy that one
 line from the old `.env` into the new `.env` **before** running `restore` (send it privately, never via Git).
 If you do not, everything else is restored and the project page asks you to re-enter the token and
 create a new webhook secret ([details](GITHUB.md#after-moving-to-another-computer)).

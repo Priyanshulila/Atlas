@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import logging
+import re
 import secrets
 import uuid
 from datetime import UTC, datetime
@@ -15,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.core import crypto
 from app.models import Commit, GitHubDeployment, Project, Repository
+from app.services import pipeline
 from app.services.integrations import github
 from app.services.integrations.github import GitHubClient
 
@@ -202,6 +204,22 @@ def verify_signature(db: Session, repository_id: uuid.UUID, body: bytes, header:
     return repo
 
 
+def _maybe_start_build(db: Session, repo: Repository, branch: str, after: Any) -> str:
+    """A push to the project's auto-build branch queues a build of exactly the pushed commit."""
+    settings = pipeline.get_pipeline_settings(db, repo.project_id)
+    if settings is None or settings.auto_build_branch != branch:
+        return ""
+    if not isinstance(after, str) or not re.fullmatch(r"[0-9a-f]{40}", after) or set(after) == {"0"}:
+        return ""  # a deleted branch has an all-zero "after"
+    project = db.get(Project, repo.project_id)
+    try:
+        pipeline.enqueue_build(db, project, after, "webhook", None)
+    except pipeline.Busy:
+        db.rollback()
+        return "; build skipped, another build is already running"
+    return "; build queued"
+
+
 def handle_event(db: Session, repo: Repository, event: str, payload: dict[str, Any]) -> str:
     if event == "ping":
         return "pong"
@@ -212,7 +230,8 @@ def handle_event(db: Session, repo: Repository, event: str, payload: dict[str, A
             return "ignored"  # tags and other refs
         branch = ref.removeprefix("refs/heads/")
         commits = [github.commit_from_push(c, branch) for c in payload.get("commits", [])]
-        return f"stored {store_commits(db, repo, commits)} commit(s)"
+        result = f"stored {store_commits(db, repo, commits)} commit(s)"
+        return result + _maybe_start_build(db, repo, branch, payload.get("after"))
 
     if event == "deployment":
         store_deployment(db, repo, github.deployment_normalised(payload["deployment"], "pending", None))
