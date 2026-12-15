@@ -31,7 +31,7 @@
 | `backend` | REST API, business logic, migrations, integrations (later phases) | FastAPI gives validation and OpenAPI docs for free |
 | `postgres` | System of record: users, projects, deployments, audit log (later) | Transactions and relational integrity |
 | `redis` | Login throttling and the worker heartbeat. (The job queue is PostgreSQL, so jobs survive restarts.) | Fast, ephemeral |
-| `worker` (profile `ci`) | Runs queued builds and deployments with git and the Docker CLI. Off by default; uses the Docker socket. | Same backend code, separate image stage, see [CICD.md](CICD.md) |
+| `worker` (profile `ci`) | Runs queued builds, deployments and start/stop commands with git and the Docker CLI, and publishes the container list (every 5 s) to Redis. Off by default; uses the Docker socket. | Same backend code, separate image stage, see [CICD.md](CICD.md) |
 | `minio` | Object storage for build artifacts and backups | S3 API, so cloud S3 can replace it later |
 | `tools` (profile) | One-off backup/restore runs, using the backend image | One tested implementation for all operating systems |
 | `backend-test`, `frontend-test` (profile) | Test runners | Tests run in the same images as production |
@@ -88,6 +88,10 @@ core/crypto.py                    Fernet encryption for tokens and webhook secre
 - Sync (pull) and webhooks (push) feed the same storage functions, using `INSERT ... ON CONFLICT`, so retries and overlaps are harmless.
 - Tables: `repositories` (one per project, cascade-deleted with it), `commits` (unique per repository and SHA), `github_deployments` (unique per repository and GitHub deployment id).
 - Only `https://api.github.com` is contacted, and the repository name in the URL is validated first (no SSRF, no path tricks).
+
+## Container management (Phase 4)
+
+The API has no Docker access. The worker writes a snapshot of `docker ps` and `docker stats` to Redis (key `atlas:containers`, 30 s expiry) and executes `container_commands` rows (start/stop) from PostgreSQL after re-checking the container's labels. Details and the reasoning against a socket proxy: [CONTAINERS.md](CONTAINERS.md).
 
 ## CI/CD engine (Phase 3)
 

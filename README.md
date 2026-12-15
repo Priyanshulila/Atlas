@@ -97,7 +97,7 @@ atlas/
   backend/             FastAPI app, Alembic migrations, backup tool, tests
   frontend/            React + TypeScript + Vite + Tailwind, nginx image, tests
   scripts/             setup, test, backup, restore, cleanup, worker (.ps1 and .sh)
-  docs/                architecture, portability, security, GitHub, CI/CD
+  docs/                architecture, portability, security, GitHub, CI/CD, containers
   .github/workflows/   runs ATLAS's own tests on GitHub
   backups/             backup archives (git-ignored)
 ```
@@ -110,8 +110,8 @@ atlas/
 | 1 | Authentication, dashboard, projects, RBAC | **done** |
 | 2 | GitHub integration | **done** |
 | 3 | CI/CD engine and rollback | **done** |
-| 4 | Container management | next |
-| 5 | Terraform and Ansible | |
+| 4 | Container management | **done** |
+| 5 | Terraform and Ansible | next |
 | 6 | AWS, Azure, GCP | |
 | 7 | Kubernetes | |
 | 8 | Monitoring and logs | |

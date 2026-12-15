@@ -57,7 +57,7 @@ The worker talks to the Docker daemon through `/var/run/docker.sock`. **Access t
 - Test containers run with **no network**, all capabilities dropped, `no-new-privileges`, 1 GB of memory, 2 CPUs and 512 processes. Deployed containers get 512 MB, 1 CPU, 256 processes, the same hardening, and no volumes, no extra mounts and no privileged mode.
 - Build and test commands receive an allow-list of environment variables. The database password, JWT secret and encryption key are **not** passed to them.
 - The GitHub token reaches `git` through an environment variable and the registry token through `docker login --password-stdin` into a throw-away config folder. Neither appears on a command line, and both are removed from logs.
-- Phase 4 will tighten this further with a socket proxy that only allows the calls ATLAS needs.
+- Starting and stopping the deployed app, and the container list, are described in [CONTAINERS.md](CONTAINERS.md). They also run through the worker.
 
 ## What it does not do (yet)
 

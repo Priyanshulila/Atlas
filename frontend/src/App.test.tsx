@@ -38,6 +38,8 @@ beforeEach(() => {
     builds: [],
     deployments: [],
   };
+  containerFixture = { available: true, container: null, pending: null, last: null };
+  hostFixture = { available: true, age_seconds: 2, containers: [] };
 });
 afterEach(() => {
   cleanup();
@@ -177,10 +179,45 @@ let pipelineFixture: PipelineFixture = {
   deployments: [],
 };
 
+const appContainer = (state: string) => ({
+  id: "c1",
+  name: "atlas-app-d386bade7ffa",
+  image: "payments:111111111111",
+  state,
+  status: state === "running" ? "Up 5 minutes" : "Exited (0) a minute ago",
+  ports: "127.0.0.1:18080->80/tcp",
+  created: "2026-12-15 09:00:00 +0000 UTC",
+  managed: true,
+  project_id: "p1",
+  compose_project: null,
+  cpu_percent: state === "running" ? 1.5 : null,
+  memory_bytes: state === "running" ? 12 * 1024 * 1024 : null,
+  memory_limit_bytes: state === "running" ? 512 * 1024 * 1024 : null,
+});
+
+let containerFixture: {
+  available: boolean;
+  container: object | null;
+  pending: object | null;
+  last: object | null;
+} = { available: true, container: null, pending: null, last: null };
+let hostFixture: { available: boolean; age_seconds: number | null; containers: object[] } = {
+  available: true,
+  age_seconds: 2,
+  containers: [],
+};
+
 function repoApi(role: string, repo: object | null) {
   sessionStorage.setItem("atlas.token", "token");
   return stubApi((url, init) => {
     if (url.endsWith("/auth/me")) return { body: user(role) };
+    if (url.endsWith("/containers")) return { body: hostFixture };
+    if (url.endsWith("/container") && init?.method !== "POST") return { body: containerFixture };
+    if (url.endsWith("/container/stop") || url.endsWith("/container/start"))
+      return {
+        status: 202,
+        body: { id: "k1", action: "stop", status: "queued", error: null, queued_at: "2026-12-15T10:00:00Z", finished_at: null },
+      };
     if (url.endsWith("/pipeline/builds")) return { body: pipelineFixture.builds };
     if (url.endsWith("/pipeline/deployments")) return { body: pipelineFixture.deployments };
     if (url.endsWith("/pipeline"))
@@ -417,6 +454,115 @@ test("a ghcr.io image asks for a username and token", async () => {
   fireEvent.change(image, { target: { value: "ghcr.io/octo/app" } });
   expect(screen.getByLabelText(/GitHub username for ghcr.io/)).toBeDefined();
   expect(screen.getByLabelText(/ghcr.io token/)).toBeDefined();
+});
+
+test("the project page shows the running app's state and usage", async () => {
+  withPipeline();
+  containerFixture.container = appContainer("running");
+  repoApi("admin", connectedRepo);
+  window.location.hash = "#/projects/p1";
+  render(<App />);
+  expect(await screen.findByText(/CPU 1\.5%/)).toBeDefined();
+  expect(screen.getByText(/12\.0 MiB \/ 512 MiB|12 MiB \/ 512 MiB/)).toBeDefined();
+  expect(screen.getByRole("button", { name: "Stop app" })).toBeDefined();
+});
+
+test("stopping the app asks first and then sends the request", async () => {
+  withPipeline();
+  containerFixture.container = appContainer("running");
+  const fetchMock = repoApi("admin", connectedRepo);
+  const confirm = vi.fn(() => true);
+  vi.stubGlobal("confirm", confirm);
+  window.location.hash = "#/projects/p1";
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Stop app" }));
+  await waitFor(() =>
+    expect(
+      fetchMock.mock.calls.some(
+        ([url, init]) => String(url).endsWith("/projects/p1/container/stop") && init?.method === "POST",
+      ),
+    ).toBe(true),
+  );
+  expect(confirm).toHaveBeenCalled();
+});
+
+test("declining the stop confirmation sends nothing", async () => {
+  withPipeline();
+  containerFixture.container = appContainer("running");
+  const fetchMock = repoApi("admin", connectedRepo);
+  vi.stubGlobal("confirm", vi.fn(() => false));
+  window.location.hash = "#/projects/p1";
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Stop app" }));
+  expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/container/stop"))).toBe(false);
+});
+
+test("a stopped app offers Start, and a pending stop disables the button", async () => {
+  withPipeline();
+  containerFixture.container = appContainer("exited");
+  repoApi("admin", connectedRepo);
+  window.location.hash = "#/projects/p1";
+  const { unmount } = render(<App />);
+  expect(await screen.findByRole("button", { name: "Start app" })).toBeDefined();
+  unmount();
+
+  containerFixture.container = appContainer("running");
+  containerFixture.pending = { id: "k", action: "stop", status: "queued", error: null, queued_at: "2026-12-15T10:00:00Z", finished_at: null };
+  repoApi("admin", connectedRepo);
+  render(<App />);
+  expect(await screen.findByText(/stopping…/)).toBeDefined();
+  expect((screen.getByRole("button", { name: "Stop app" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("viewers see the app's state but cannot start or stop it", async () => {
+  withPipeline();
+  containerFixture.container = appContainer("running");
+  repoApi("viewer", connectedRepo);
+  window.location.hash = "#/projects/p1";
+  render(<App />);
+  expect(await screen.findByText(/CPU 1\.5%/)).toBeDefined();
+  expect(screen.queryByRole("button", { name: /Stop app|Start app/ })).toBeNull();
+});
+
+test("a failed start is explained", async () => {
+  withPipeline();
+  containerFixture.container = appContainer("exited");
+  containerFixture.last = { id: "k", action: "start", status: "failed", error: "The container does not exist any more.", queued_at: "2026-12-15T10:00:00Z", finished_at: "2026-12-15T10:00:05Z" };
+  repoApi("admin", connectedRepo);
+  window.location.hash = "#/projects/p1";
+  render(<App />);
+  expect(await screen.findByText(/Last start failed: The container does not exist/)).toBeDefined();
+});
+
+test("the Containers page lists everything but only offers controls for ATLAS apps", async () => {
+  hostFixture.containers = [
+    appContainer("running"),
+    { ...appContainer("running"), id: "c2", name: "other-app", managed: false, project_id: null, compose_project: "atlas" },
+  ];
+  repoApi("admin", null);
+  window.location.hash = "#/containers";
+  render(<App />);
+  expect(await screen.findByText("other-app")).toBeDefined();
+  expect(screen.getByText("deployed by ATLAS")).toBeDefined();
+  expect(screen.getByText("compose: atlas")).toBeDefined();
+  expect(screen.getAllByRole("button", { name: "Stop" })).toHaveLength(1);
+  expect(screen.getAllByText("1.5%").length).toBeGreaterThan(0);
+});
+
+test("the Containers page explains a missing worker", async () => {
+  hostFixture = { available: false, age_seconds: null, containers: [] };
+  repoApi("admin", null);
+  window.location.hash = "#/containers";
+  render(<App />);
+  expect((await screen.findByText(/build worker reads Docker/)).textContent).toContain("not running");
+});
+
+test("only administrators get the Containers page", async () => {
+  repoApi("developer", null);
+  window.location.hash = "#/containers";
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: "Overview" })).toBeDefined();
+  expect(screen.queryByRole("link", { name: "Containers" })).toBeNull();
 });
 
 test("an expired session returns to the sign-in form", async () => {

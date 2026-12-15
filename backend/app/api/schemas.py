@@ -223,6 +223,44 @@ class PipelineOut(BaseModel):
     current_deployment: DeploymentOut | None
 
 
+class ContainerOut(BaseModel):
+    id: str
+    name: str
+    image: str
+    state: str
+    status: str
+    ports: str
+    created: str
+    managed: bool  # deployed by ATLAS: the only containers ATLAS will start or stop
+    project_id: uuid.UUID | None
+    compose_project: str | None
+    cpu_percent: float | None
+    memory_bytes: int | None
+    memory_limit_bytes: int | None
+
+
+class ContainerList(BaseModel):
+    available: bool
+    age_seconds: int | None
+    containers: list[ContainerOut]
+
+
+class ContainerCommandOut(BaseModel):
+    id: uuid.UUID
+    action: str
+    status: str
+    error: str | None
+    queued_at: datetime
+    finished_at: datetime | None
+
+
+class ProjectContainer(BaseModel):
+    available: bool  # false when the worker is not running
+    container: ContainerOut | None
+    pending: ContainerCommandOut | None
+    last: ContainerCommandOut | None
+
+
 class Overview(BaseModel):
     projects: int
     users: int | None

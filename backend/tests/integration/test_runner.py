@@ -45,6 +45,7 @@ class FakeDocker:
         self.output: dict[tuple, list[str]] = {}
         self.new_container_state = "running 0"
         self.repo_digests: list[str] = []
+        self.labels: dict[str, str] = {}  # container name -> "managed|project" as docker would print
 
     def argvs(self):
         return [c["argv"] for c in self.calls]
@@ -89,7 +90,10 @@ class FakeDocker:
                 return 0
             if name not in self.containers:
                 return 1
-            on_line(self.containers[name] if "State.Status" in fmt else "id123")
+            if "atlas.managed" in fmt:
+                on_line(self.labels.get(name, "|"))
+            else:
+                on_line(self.containers[name] if "State.Status" in fmt else "id123")
             return 0
         if argv[:2] == ["docker", "rename"]:
             self.containers[argv[3]] = self.containers.pop(argv[2])
@@ -102,6 +106,9 @@ class FakeDocker:
             return 0
         if argv[:2] == ["docker", "start"]:
             self.containers[argv[-1]] = "running 0"
+            return 0
+        if argv[:2] == ["docker", "stop"]:
+            self.containers[argv[-1]] = "exited 0"
             return 0
         return 0
 

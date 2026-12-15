@@ -118,7 +118,42 @@ export type Pipeline = {
   current_deployment: Deployment | null;
 };
 
-export type Overview ={ projects: number; users: number | null };
+export type ContainerInfo = {
+  id: string;
+  name: string;
+  image: string;
+  state: string;
+  status: string;
+  ports: string;
+  created: string;
+  managed: boolean;
+  project_id: string | null;
+  compose_project: string | null;
+  cpu_percent: number | null;
+  memory_bytes: number | null;
+  memory_limit_bytes: number | null;
+};
+export type ContainerList = {
+  available: boolean;
+  age_seconds: number | null;
+  containers: ContainerInfo[];
+};
+export type ContainerCommand = {
+  id: string;
+  action: "start" | "stop";
+  status: "queued" | "running" | "succeeded" | "failed";
+  error: string | null;
+  queued_at: string;
+  finished_at: string | null;
+};
+export type ProjectContainer = {
+  available: boolean;
+  container: ContainerInfo | null;
+  pending: ContainerCommand | null;
+  last: ContainerCommand | null;
+};
+
+export type Overview = { projects: number; users: number | null };
 
 export type ServiceHealth = { status: "up" | "down"; latency_ms: number };
 export type Readiness = {
@@ -257,6 +292,12 @@ export const api = {
       request<Deployment>(`/projects/${id}/pipeline/deployments/${deploymentId}/rollback`, {
         method: "POST",
       }),
+  },
+  containers: {
+    list: () => request<ContainerList>("/containers"),
+    forProject: (id: string) => request<ProjectContainer>(`/projects/${id}/container`),
+    control: (id: string, action: "start" | "stop") =>
+      request<ContainerCommand>(`/projects/${id}/container/${action}`, { method: "POST" }),
   },
   project: (id: string) => request<Project>(`/projects/${id}`),
   users: {

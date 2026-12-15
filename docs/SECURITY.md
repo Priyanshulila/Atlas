@@ -43,7 +43,7 @@ Known risks in Phase 0, what is done about them, and what is left.
 
 | Risk | Handling | Left to do |
 |---|---|---|
-| **Docker socket is root on the host** | The worker is opt-in (`scripts/worker`), has all capabilities dropped, `no-new-privileges` and a read-only filesystem. The API container has no Docker access at all. Only the worker holds the socket. | A socket proxy limited to the calls ATLAS needs (Phase 4) |
+| **Docker socket is root on the host** | The worker is opt-in (`scripts/worker`), has all capabilities dropped, `no-new-privileges` and a read-only filesystem. The API container has no Docker access at all. Only the worker holds the socket. | Rootless Docker for anything less trusted. A socket proxy was considered in Phase 4 and rejected (see Container management) |
 | Building a malicious repository | **Not preventable.** A Dockerfile's `RUN` lines run on your Docker daemon. Docs say: only build code you trust. Building needs admin or project-owner rights. | Rootless Docker / a dedicated build VM for anything less trusted |
 | Tests escaping or calling out | Test containers: no network, `--cap-drop ALL`, `no-new-privileges`, memory/CPU/process limits, removed after the run and on timeout | A seccomp profile |
 | ATLAS secrets reaching build or test code | Child processes get only `PATH`, `LANG`, `TZ` and `DOCKER_HOST` plus what a step needs. Not the database password, JWT secret or encryption key (asserted in tests: no secret in any command). | |
@@ -55,6 +55,18 @@ Known risks in Phase 0, what is done about them, and what is left.
 | Runaway builds | Time limits per step (20/10/15 minutes), log cap (300 KB), one unfinished build per project (database-enforced) | Disk quotas for images and build cache |
 | Forged "build now" via webhook | Only a correctly signed push to the exact configured branch queues a build, of exactly the pushed commit. Deleted branches (all-zero commit) and tags are ignored. | |
 | Rollback to an image that changed | Pushed images are deployed by digest, not by tag | Signing images (Phase 9) |
+
+## Container management (Phase 4)
+
+| Risk | Handling | Left to do |
+|---|---|---|
+| Stopping or starting something that is not ATLAS's | Only the container named `atlas-app-<project id>` can be targeted, and only if it carries `atlas.managed=true` and `atlas.project=<that id>`. Checked when the request is made **and again** by the worker right before acting (tested: unlabelled, unmanaged and other-project containers are never touched) | |
+| A request that does more than start or stop | The action is a closed list (`start`, `stop`); anything else is a 422. The worker runs only `docker inspect`, `docker start` and `docker stop` for these commands (asserted in tests) | |
+| The API reaching Docker | It does not. The worker publishes a read-only snapshot to Redis; commands go through PostgreSQL | |
+| Leaking secrets through the container list | Environment variables and command lines are never requested from Docker | |
+| Who can see and act | Host-wide list: admins only (it shows containers ATLAS does not own). A project's own container: any signed-in user can read it; only admins and the owning developer can start or stop | |
+| Showing stale data as live | A snapshot older than 20 s is reported as "not available" | |
+| Races with deployments | No start/stop while a deployment is queued or running; one command per project at a time (database-enforced) | |
 
 ## Network exposure
 
@@ -80,5 +92,5 @@ Left: TLS (needed before anything leaves localhost), rate limiting and CORS (Pha
 3. **No TLS.** Localhost only.
 4. **Backups are unencrypted** (see above).
 5. **LocalStack.** The Phase 6 plan named LocalStack. Its free edition was announced to require an account token (verify the current terms), which would conflict with "no mandatory paid or account-bound services". Phase 6 will use Moto (AWS), Azurite (Azure) and fake-gcs-server (GCP) instead, unless you decide otherwise.
-6. **Docker socket.** The Phase 3 worker already uses it (see the table above). Phase 4 will restrict what ATLAS can do with it to containers labelled as project-owned, through a socket proxy.
+6. **Docker socket.** The worker holds it (see the tables above), so it remains root-equivalent on the host. Phase 4 did not add a socket proxy: proxies filter by API endpoint, not by container, so allowing start/stop would also allow creating privileged containers. Instead the API has no socket and the worker runs a fixed set of commands, restricted to labelled containers. The worker stays opt-in.
 7. **Terraform and cloud credentials (Phases 5-6)** must only ever be your personal accounts, and are never stored in plain text.

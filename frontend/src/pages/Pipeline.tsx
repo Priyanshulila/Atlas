@@ -7,8 +7,11 @@ import {
   type Deployment,
   type Pipeline,
   type PipelineSettingsInput,
+  type ProjectContainer,
 } from "../api";
+import { formatMemory, formatPercent } from "../format";
 import { Button, Card, ErrorText, Field, errorMessage } from "../ui";
+import { STATE_COLOR } from "./Containers";
 
 const STATUS_COLOR: Record<string, string> = {
   succeeded: "text-emerald-400",
@@ -206,6 +209,7 @@ export default function PipelineSection({
   const [pipeline, setPipeline] = useState<Pipeline | null>(null);
   const [builds, setBuilds] = useState<Build[]>([]);
   const [deployments, setDeployments] = useState<Deployment[]>([]);
+  const [box, setBox] = useState<ProjectContainer | null>(null);
   const [ref, setRef] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -215,14 +219,16 @@ export default function PipelineSection({
 
   const load = useCallback(async () => {
     try {
-      const [info, b, d] = await Promise.all([
+      const [info, b, d, c] = await Promise.all([
         api.pipeline.get(projectId),
         api.pipeline.builds(projectId),
         api.pipeline.deployments(projectId),
+        api.containers.forProject(projectId),
       ]);
       setPipeline(info);
       setBuilds(b);
       setDeployments(d);
+      setBox(c);
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -250,14 +256,16 @@ export default function PipelineSection({
 
   const working =
     builds.some((b) => isActive(b.status)) || deployments.some((d) => isActive(d.status));
+  // Faster refresh while something is changing; otherwise every 10 s so usage figures stay current.
+  const refreshing = working || box?.pending != null || box?.container?.state === "running";
   useEffect(() => {
-    if (!working) return;
+    if (!refreshing) return;
     const timer = window.setInterval(() => {
       void load();
       void loadLog();
-    }, 3000);
+    }, working || box?.pending ? 3000 : 10000);
     return () => window.clearInterval(timer);
-  }, [working, load, loadLog]);
+  }, [refreshing, working, box?.pending, load, loadLog]);
 
   async function run(action: () => Promise<string | void>) {
     setBusy(true);
@@ -344,7 +352,49 @@ export default function PipelineSection({
                 ) : (
                   <p className="text-sm text-slate-400">Nothing is deployed yet.</p>
                 )}
+                {box?.container && (
+                  <p className="mt-1 text-sm">
+                    Container:{" "}
+                    <span className={STATE_COLOR[box.container.state] ?? "text-slate-300"}>
+                      {box.container.state}
+                    </span>
+                    {box.container.state === "running" && (
+                      <span className="text-slate-400">
+                        {" · "}CPU {formatPercent(box.container.cpu_percent)}
+                        {" · "}memory{" "}
+                        {formatMemory(box.container.memory_bytes, box.container.memory_limit_bytes)}
+                      </span>
+                    )}
+                    {box.pending && (
+                      <span className="text-amber-400">
+                        {" · "}
+                        {box.pending.action === "stop" ? "stopping…" : "starting…"}
+                      </span>
+                    )}
+                  </p>
+                )}
+                {box?.last?.status === "failed" && !box.pending && (
+                  <p className="text-xs text-rose-400">
+                    Last {box.last.action} failed: {box.last.error}
+                  </p>
+                )}
               </div>
+              {canEdit && box?.container && box.available && (
+                <Button
+                  variant={box.container.state === "running" ? "danger" : "primary"}
+                  disabled={busy || working || box.pending !== null}
+                  onClick={() => {
+                    const action = box.container?.state === "running" ? "stop" : "start";
+                    if (action === "stop" && !window.confirm("Stop the running app?")) return;
+                    void run(async () => {
+                      await api.containers.control(projectId, action);
+                      return action === "stop" ? "Stop requested." : "Start requested.";
+                    });
+                  }}
+                >
+                  {box.container.state === "running" ? "Stop app" : "Start app"}
+                </Button>
+              )}
               {canEdit && (
                 <form
                   className="flex flex-wrap items-end gap-2"

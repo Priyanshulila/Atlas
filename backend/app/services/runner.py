@@ -29,8 +29,8 @@ from sqlalchemy.orm import Session
 
 from app.core import crypto
 from app.core.config import get_settings
-from app.models import Build, Deployment, PipelineSettings, Repository
-from app.services import pipeline
+from app.models import Build, ContainerCommand, Deployment, Repository
+from app.services import containers, pipeline
 
 logger = logging.getLogger(__name__)
 
@@ -159,7 +159,7 @@ class Job:
     def __init__(
         self,
         runner: "Runner",
-        model: type[Build] | type[Deployment],
+        model: type[Build] | type[Deployment] | type[ContainerCommand],
         job_id: uuid.UUID,
         redact: Redactor,
     ):
@@ -622,11 +622,67 @@ class Runner:
             )
             db.commit()
 
+    # --------------------------------------------------------------- containers
+
+    def collect_inventory(self) -> dict | None:
+        """Lists every container on the Docker host with CPU and memory. None if Docker fails."""
+        outputs: dict[str, list[str]] = {"ps": [], "stats": []}
+        commands = {
+            "ps": ["docker", "ps", "--all", "--format", containers.PS_FORMAT],
+            "stats": ["docker", "stats", "--no-stream", "--format", containers.STATS_FORMAT],
+        }
+        for key, argv in commands.items():
+            code = self.executor(
+                argv, env=None, stdin=None, cwd=None, timeout=30,
+                on_line=outputs[key].append, cancelled=lambda: False,
+            )
+            if code != 0:
+                return None
+        return containers.build_snapshot("\n".join(outputs["ps"]), "\n".join(outputs["stats"]))
+
+    def run_container_command(self, command_id: uuid.UUID) -> None:
+        with self.sessions() as db:
+            command = db.get(ContainerCommand, command_id)
+            if command is None:
+                return
+            project_id, action = command.project_id, command.action
+
+        job = Job(self, ContainerCommand, command_id, Redactor([]))
+        name = pipeline.container_name(project_id)
+        error = None
+        try:
+            # Check the labels again right before acting: the container may have been replaced.
+            code, out = job.capture(
+                [
+                    "docker", "inspect", "--format",
+                    '{{index .Config.Labels "atlas.managed"}}|{{index .Config.Labels "atlas.project"}}',
+                    name,
+                ]
+            )
+            if code != 0:
+                raise StepFailed("The container does not exist any more. Deploy a build first.")
+            if out.strip() != f"true|{project_id}":
+                raise StepFailed("That container is not managed by ATLAS for this project, so ATLAS will not touch it.")
+            if action == "start":
+                job.must(["docker", "start", name], "Starting the container", timeout=60)
+            else:
+                job.must(["docker", "stop", "--time", "10", name], "Stopping the container", timeout=60)
+        except StepFailed as failure:
+            error = str(failure)
+        except CommandTimeout:
+            error = "The command took too long."
+        except Exception:  # noqa: BLE001
+            logger.exception("container command %s crashed", command_id)
+            error = "Unexpected error in the worker. See the worker log."
+        if error:
+            job.log(f"--- {error}")
+        self._finish(ContainerCommand, command_id, "failed" if error else "succeeded", error, job=job)
+
     # ------------------------------------------------------------------ shared
 
     def _finish(
         self,
-        model: type[Build] | type[Deployment],
+        model: type[Build] | type[Deployment] | type[ContainerCommand],
         job_id: uuid.UUID,
         status: str,
         error: str | None,

@@ -19,17 +19,22 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
-from app.models import Build, Deployment
-from app.services import clients, db as database, pipeline
+from app.models import Build, ContainerCommand, Deployment
+from app.services import clients, containers, pipeline
+from app.services import db as database
 from app.services.runner import Runner
 
 logger = logging.getLogger("atlas.worker")
 POLL_SECONDS = 2
+INVENTORY_SECONDS = 5
 
 
-def claim_next(db: Session) -> tuple[type[Build] | type[Deployment], uuid.UUID] | None:
+def claim_next(
+    db: Session,
+) -> tuple[type[Build] | type[Deployment] | type[ContainerCommand], uuid.UUID] | None:
     """Marks the oldest queued job as running. Safe with several workers (SKIP LOCKED)."""
-    for model in (Deployment, Build):  # a rollback should not wait behind a long build
+    # A rollback or a stop should not wait behind a long build.
+    for model in (Deployment, ContainerCommand, Build):
         row = db.scalar(
             select(model)
             .where(model.status == "queued")
@@ -48,7 +53,7 @@ def claim_next(db: Session) -> tuple[type[Build] | type[Deployment], uuid.UUID] 
 def recover_interrupted(db: Session) -> int:
     """Jobs left 'running' by a worker that died cannot be resumed: mark them failed."""
     count = 0
-    for model in (Build, Deployment):
+    for model in (Build, Deployment, ContainerCommand):
         result = db.execute(
             update(model)
             .where(model.status == "running")
@@ -77,6 +82,20 @@ def heartbeat(stop: threading.Event) -> None:
         stop.wait(10)
 
 
+def inventory(stop: threading.Event, runner: Runner) -> None:
+    """Publishes the container list on its own thread, so it stays fresh during long builds."""
+    while not stop.is_set():
+        try:
+            snapshot = runner.collect_inventory()
+            if snapshot is not None:
+                containers.publish(snapshot)
+            else:
+                logger.warning("docker did not answer for the container list")
+        except Exception:  # noqa: BLE001
+            logger.exception("inventory failed")
+        stop.wait(INVENTORY_SECONDS)
+
+
 def main() -> None:
     configure_logging(get_settings().log_level)
     stop = threading.Event()
@@ -91,6 +110,7 @@ def main() -> None:
         logger.warning("marked %d interrupted job(s) as failed", interrupted)
     clean_workspace()
     threading.Thread(target=heartbeat, args=(stop,), daemon=True).start()
+    threading.Thread(target=inventory, args=(stop, runner), daemon=True).start()
     logger.info("worker started")
 
     while not stop.is_set():
@@ -103,7 +123,12 @@ def main() -> None:
             model, job_id = job
             logger.info("running %s %s", model.__tablename__, job_id)
             started = time.monotonic()
-            (runner.run_build if model is Build else runner.run_deployment)(job_id)
+            handlers = {
+                Build: runner.run_build,
+                Deployment: runner.run_deployment,
+                ContainerCommand: runner.run_container_command,
+            }
+            handlers[model](job_id)
             logger.info("finished %s %s in %.0fs", model.__tablename__, job_id, time.monotonic() - started)
         except Exception:  # noqa: BLE001 - keep the worker alive
             logger.exception("worker loop error")
