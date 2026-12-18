@@ -1,0 +1,10 @@
+# Alerts are grouped and shown in ATLAS (Monitoring page) and Grafana. No notification is sent
+# anywhere: that needs an address or webhook of yours. See docs/MONITORING.md to add one.
+route:
+  receiver: none
+  group_by: [alertname]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+receivers:
+  - name: none

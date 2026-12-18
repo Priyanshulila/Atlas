@@ -117,7 +117,7 @@ class FakeDocker:
 def clean_state(monkeypatch, tmp_path):
     init.migrate()
     with clients.get_engine().begin() as connection:
-        connection.execute(text("TRUNCATE projects, users CASCADE"))
+        connection.execute(text("TRUNCATE projects, users, audit_events CASCADE"))
     monkeypatch.setattr(get_settings(), "worker_dir", str(tmp_path))
 
 

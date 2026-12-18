@@ -5,6 +5,8 @@ from functools import lru_cache
 import redis
 import urllib3
 from minio import Minio
+from redis.backoff import NoBackoff
+from redis.retry import Retry
 from sqlalchemy import Engine, create_engine
 
 from app.core.config import get_settings
@@ -28,6 +30,9 @@ def get_redis() -> redis.Redis:
         password=settings.redis_password.get_secret_value(),
         socket_connect_timeout=3,
         socket_timeout=3,
+        # Fail at once when Redis is down. The default retries with growing pauses, which made
+        # the readiness check and /metrics take about 40 seconds exactly when they matter.
+        retry=Retry(NoBackoff(), 0),
     )
 
 

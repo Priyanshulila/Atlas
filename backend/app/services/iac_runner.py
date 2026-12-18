@@ -150,7 +150,7 @@ class IacRunner(Runner):
         url = f"https://github.com/{spec['full_name']}.git"
         job.must(["git", "init", "-q", str(src)], "git init", timeout=60, env=env)
         job.must([*git, "remote", "add", "origin", url], "git remote", timeout=60, env=env)
-        job.must([*git, "fetch", "--depth", "1", "origin", spec["ref"]], "Fetching the code", timeout=timeout, env=env)
+        job.must([*git, "fetch", "--depth", str(spec.get("depth", 1)), "origin", spec["ref"]], "Fetching the code", timeout=timeout, env=env)
         job.must([*git, "checkout", "-q", "FETCH_HEAD"], "Checking out the code", timeout=120, env=env)
         code, out = job.capture([*git, "rev-parse", "HEAD"], env=env)
         sha = out.strip()
@@ -165,7 +165,8 @@ class IacRunner(Runner):
 
     def _tool(self, job: Job, names: "_Names", image: str, args: list[str], *, entrypoint: str | None = None,
               workdir: str = "/work", env: dict[str, str] | None = None, timeout: float,
-              seen: list[str] | None = None, network: str | None = None) -> int:
+              seen: list[str] | None = None, network: str | None = None,
+              mounts: list[str] | None = None) -> int:
         """Runs one step in a fresh hardened container on the run's volume. Returns the exit code."""
         argv = [
             "docker", "run", "--rm", "--name", names.step, "-v", f"{names.volume}:/work", "-w", workdir,
@@ -173,6 +174,8 @@ class IacRunner(Runner):
         ]
         if network:
             argv += ["--network", network]
+        for mount in mounts or []:
+            argv += ["-v", mount]
         for key, value in (env or {}).items():
             argv += ["-e", f"{key}={value}"]
         if entrypoint:

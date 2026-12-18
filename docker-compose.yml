@@ -29,12 +29,18 @@ x-backend-env: &backend-env
   ANSIBLE_IMAGE: ${ANSIBLE_IMAGE:-python:3.13-slim-trixie}
   IAC_TIMEOUT_SECONDS: ${IAC_TIMEOUT_SECONDS:-1800}
   CLOUD_NETWORK: ${CLOUD_NETWORK:-atlas-cloud}
+  GITLEAKS_IMAGE: ${GITLEAKS_IMAGE:-ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f}
+  TRIVY_IMAGE: ${TRIVY_IMAGE:-aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36}
+  SCAN_HISTORY_DEPTH: ${SCAN_HISTORY_DEPTH:-200}
+  SCAN_MAX_IMAGE_BYTES: ${SCAN_MAX_IMAGE_BYTES:-2000000000}
 
 x-logging: &logging
   driver: json-file
   options:
     max-size: "10m"
     max-file: "3"
+    # Lets the log collector (monitoring profile) name the service each line came from.
+    labels: "com.docker.compose.service,com.docker.compose.project"
 
 services:
   postgres:
@@ -99,10 +105,14 @@ services:
       target: runtime
     image: ${COMPOSE_PROJECT_NAME:-atlas}-backend:local
     restart: unless-stopped
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      # Phase 8: /metrics is off while this is empty.
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      GRAFANA_PORT: ${GRAFANA_PORT:-3000}
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
-    networks: [data, web]
+    networks: [data, web, monitoring]
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -228,6 +238,114 @@ services:
     mem_limit: 2g
     logging: *logging
 
+  # Monitoring and logs (Phase 8). Off by default; start with scripts/monitoring. Everything is on
+  # an internal network; only Grafana is published, on this computer only. See docs/MONITORING.md.
+  prometheus:
+    profiles: ["monitoring"]
+    image: ${PROMETHEUS_IMAGE:-prom/prometheus@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c}
+    restart: unless-stopped
+    environment:
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      # An empty token would let Prometheus start but scrape nothing, so refuse to start.
+      - >-
+        test -n "$$METRICS_TOKEN" || { echo "METRICS_TOKEN is empty: run scripts/setup"; exit 1; };
+        printf '%s' "$$METRICS_TOKEN" > /tmp/metrics_token &&
+        exec /bin/prometheus --config.file=/etc/prometheus/prometheus.yml
+        --storage.tsdb.path=/prometheus --storage.tsdb.retention.time=7d
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/rules.yml:/etc/prometheus/rules.yml:ro
+      - prometheus-data:/prometheus
+    tmpfs: [/tmp]
+    networks: [monitoring]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    logging: *logging
+
+  alertmanager:
+    profiles: ["monitoring"]
+    image: ${ALERTMANAGER_IMAGE:-prom/alertmanager@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36}
+    restart: unless-stopped
+    volumes:
+      - ./monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    networks: [monitoring]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    logging: *logging
+
+  loki:
+    profiles: ["monitoring"]
+    image: ${LOKI_IMAGE:-grafana/loki@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e}
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./monitoring/loki/loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/loki
+    networks: [monitoring]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    logging: *logging
+
+  # Reads Docker's own log files (read only). It does not get the Docker socket.
+  alloy:
+    profiles: ["monitoring"]
+    image: ${ALLOY_IMAGE:-grafana/alloy@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74}
+    restart: unless-stopped
+    user: "0"
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --storage.path=/var/lib/alloy/data
+      - --server.http.listen-addr=127.0.0.1:12345
+      - --disable-reporting
+    volumes:
+      - ./monitoring/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - alloy-data:/var/lib/alloy/data
+    networks: [monitoring]
+    cap_drop: [ALL]
+    # Root without this cannot create its state folder in a directory owned by another user.
+    cap_add: [DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 384m
+    logging: *logging
+    depends_on: [loki]
+
+  grafana:
+    profiles: ["monitoring"]
+    image: ${GRAFANA_IMAGE:-grafana/grafana-oss@sha256:5dad0df181cb644a14e13617b913b261a54f7d4fd4510721dba420929f35bea2}
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_SERVER_ROOT_URL: http://127.0.0.1:${GRAFANA_PORT:-3000}/
+    # Never start with Grafana's default admin/admin login.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - 'test -n "$$GF_SECURITY_ADMIN_PASSWORD" || { echo "GRAFANA_ADMIN_PASSWORD is empty: run scripts/setup"; exit 1; }; exec /run.sh'
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    networks: [monitoring, web]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    logging: *logging
+    depends_on: [prometheus, loki]
+
   # One-off services, only started on request (docker compose run).
   tools:
     profiles: ["tools"]
@@ -273,12 +391,19 @@ volumes:
   postgres-data:
   redis-data:
   minio-data:
+  prometheus-data:
+  loki-data:
+  alloy-data:
+  grafana-data:
 
 networks:
   data:
     internal: true
   web:
   k8s:
+  # Internal: Prometheus, Loki and friends cannot reach the internet or be reached from outside.
+  monitoring:
+    internal: true
   # Not internal: Terraform has to download providers. Fixed name so the worker can find it.
   cloud:
     name: ${CLOUD_NETWORK:-atlas-cloud}

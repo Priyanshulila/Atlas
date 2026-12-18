@@ -42,6 +42,17 @@ beforeEach(() => {
   hostFixture = { available: true, age_seconds: 2, containers: [] };
   iacFixture = { worker_online: true, has_repository: true, targets: [], runs: [] };
   clusterFixture = { running: false, taken_at: null, nodes: [], deployments: [], pods: [], pods_total: 0 };
+  scansFixture = { worker_online: true, has_repository: true, has_image: true, scans: [] };
+  auditFixture = { events: [], next_before: null };
+  monitoringFixture = {
+    components: [
+      { name: "Prometheus", up: true }, { name: "Alertmanager", up: true },
+      { name: "Loki", up: true }, { name: "Grafana", up: false },
+    ],
+    running: true,
+    grafana_port: 3000,
+    alerts: [{ name: "AtlasWorkerDown", severity: "warning", state: "firing", summary: "Jobs are queued but no worker.", active_since: null }],
+  };
   iacLog = "Plan: 1 to add, 0 to change, 0 to destroy.";
 });
 afterEach(() => {
@@ -261,6 +272,18 @@ let cloudFixture: object = {
     { key: "k8s-local", label: "Kubernetes (K3s)", tool: "kubernetes" },
   ],
 };
+let monitoringFixture: object = {
+  components: [
+    { name: "Prometheus", up: true }, { name: "Alertmanager", up: true },
+    { name: "Loki", up: true }, { name: "Grafana", up: false },
+  ],
+  running: true,
+  grafana_port: 3000,
+  alerts: [{ name: "AtlasWorkerDown", severity: "warning", state: "firing", summary: "Jobs are queued but no worker.", active_since: null }],
+};
+let scansFixture: object = { worker_online: true, has_repository: true, has_image: true, scans: [] };
+let auditFixture: object = { events: [], next_before: null };
+let logsFixture: object = { services: ["backend", "worker"], lines: [{ time: "1797572810257482095", line: "GET /api/v1/health 200" }] };
 let clusterFixture: object = { running: false, taken_at: null, nodes: [], deployments: [], pods: [], pods_total: 0 };
 
 function repoApi(role: string, repo: object | null) {
@@ -269,6 +292,17 @@ function repoApi(role: string, repo: object | null) {
     if (url.endsWith("/auth/me")) return { body: user(role) };
     if (url.endsWith("/cloud")) return { body: cloudFixture };
     if (url.endsWith("/cloud/kubernetes")) return { body: clusterFixture };
+    if (url.endsWith("/scans") && init?.method === "POST")
+      return {
+        status: 202,
+        body: { id: "s9", kind: "secrets", ref: "main", commit_sha: null, status: "queued", summary: null, counts: null, passed: null, error: null, queued_at: "2026-12-15T10:00:00Z", started_at: null, finished_at: null, findings: null, log: null },
+      };
+    if (url.endsWith("/scans")) return { body: scansFixture };
+    if (url.includes("/scans/")) return { body: { ...(scansFixture as { scans: object[] }).scans[0], findings: [{ kind: "vulnerability", severity: "high", id: "CVE-2026-1", title: "Bad flask", target: "requirements.txt", package: "flask", installed: "0.12", fixed: "2.2.5" }], log: "=== trivy" } };
+    if (url.includes("/audit/verify")) return { body: { ok: true, checked: 12, first_bad_seq: null, head_hash: "a".repeat(64) } };
+    if (url.includes("/audit")) return { body: auditFixture };
+    if (url.endsWith("/monitoring")) return { body: monitoringFixture };
+    if (url.includes("/monitoring/logs")) return { body: logsFixture };
     if (url.endsWith("/iac")) return { body: iacFixture };
     if (url.includes("/iac/runs/"))
       return { body: { ...(iacFixture.runs[0] as object), log: role === "viewer" ? null : iacLog } };
@@ -784,6 +818,37 @@ test("a Terraform target can be added on a local emulator", async () => {
   });
 });
 
+test("the Monitoring page shows components and firing alerts", async () => {
+  repoApi("viewer", null);
+  window.location.hash = "#/monitoring";
+  render(<App />);
+  expect(await screen.findByText("AtlasWorkerDown")).toBeDefined();
+  expect(screen.getByText("Jobs are queued but no worker.")).toBeDefined();
+  expect(screen.getByText("down")).toBeDefined();
+  expect(screen.queryByText("Logs")).toBeNull();
+});
+
+test("administrators can read and filter logs", async () => {
+  const fetchMock = repoApi("admin", null);
+  window.location.hash = "#/monitoring";
+  render(<App />);
+  expect(await screen.findByText(/GET \/api\/v1\/health 200/)).toBeDefined();
+  fireEvent.change(screen.getByLabelText("Service"), { target: { value: "backend" } });
+  fireEvent.change(screen.getByLabelText("Contains"), { target: { value: "health" } });
+  await waitFor(() =>
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("service=backend") && String(u).includes("contains=health"))).toBe(true),
+  );
+});
+
+test("the Monitoring page says how to start monitoring when it is not running", async () => {
+  monitoringFixture = { components: [{ name: "Prometheus", up: false }], running: false, grafana_port: 3000, alerts: [] };
+  repoApi("admin", null);
+  window.location.hash = "#/monitoring";
+  render(<App />);
+  expect(await screen.findByText(/Monitoring is not running/)).toBeDefined();
+  expect(screen.queryByText("Logs")).toBeNull();
+});
+
 test("the Cloud page says how to start the cluster when it is not running", async () => {
   repoApi("viewer", null);
   window.location.hash = "#/cloud";
@@ -841,4 +906,54 @@ test("an expired session returns to the sign-in form", async () => {
   render(<App />);
   await waitFor(() => expect(screen.getByRole("button", { name: "Sign in" })).toBeDefined());
   expect(sessionStorage.getItem("atlas.token")).toBeNull();
+});
+
+test("the Audit log page is for administrators and can verify the chain", async () => {
+  auditFixture = {
+    events: [{ seq: 2, at: "2026-12-18T10:00:00Z", actor_email: "mia@example.com", action: "POST /projects", project_id: null, status: 201, ip: "10.0.0.1", detail: {} }],
+    next_before: null,
+  };
+  repoApi("admin", null);
+  window.location.hash = "#/audit";
+  render(<App />);
+  expect(await screen.findByText("POST /projects")).toBeDefined();
+  expect(screen.getByText("mia@example.com")).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Verify integrity" }));
+  expect(await screen.findByText(/The log is intact: 12 entries checked/)).toBeDefined();
+});
+
+test("viewers do not get the Audit log", async () => {
+  repoApi("viewer", null);
+  window.location.hash = "#/audit";
+  render(<App />);
+  await screen.findAllByText("Overview");
+  expect(screen.queryByText("Audit log")).toBeNull();
+});
+
+test("the project page shows scan results and starts a scan", async () => {
+  scansFixture = {
+    worker_online: true, has_repository: true, has_image: true,
+    scans: [{ id: "s1", kind: "dependencies", ref: "main", commit_sha: "abcdef1234", status: "succeeded", summary: "1 finding(s): 1 high", counts: { critical: 0, high: 1, medium: 0, low: 0, unknown: 0 }, passed: false, error: null, queued_at: "2026-12-15T10:00:00Z", started_at: null, finished_at: null, findings: null, log: null }],
+  };
+  const fetchMock = repoApi("developer", connectedRepo);
+  window.location.hash = "#/projects/p1";
+  render(<App />);
+  expect(await screen.findByText("Needs attention")).toBeDefined();
+  expect(screen.getByText("1 finding(s): 1 high")).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  expect(await screen.findByText(/CVE-2026-1/)).toBeDefined();
+  expect(screen.getByText("upgrade to 2.2.5")).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Scan secrets" }));
+  await waitFor(() => {
+    const call = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith("/scans") && init?.method === "POST");
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ kind: "secrets" });
+  });
+});
+
+test("viewers can read scan results but not start scans", async () => {
+  repoApi("viewer", connectedRepo);
+  window.location.hash = "#/projects/p1";
+  render(<App />);
+  expect(await screen.findByText("Security")).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Scan secrets" })).toBeNull();
 });

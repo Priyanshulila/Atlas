@@ -3,7 +3,7 @@
 A portable, self-hosted DevOps management platform: connect repositories, build and deploy,
 manage containers, infrastructure and clouds, and watch it all from one place.
 
-**Status: Phase 3 (CI/CD engine).** Working today: the container stack
+**Status: Phase 9 done (see the roadmap).** Working today: the container stack
 (PostgreSQL, Redis, MinIO), a FastAPI backend with migrations, registration and login, role-based
 access (admin / developer / viewer), project and user management, a dark dashboard, GitHub
 repositories with commit and deployment tracking and signed webhooks, a build worker that builds
@@ -97,7 +97,7 @@ atlas/
   backend/             FastAPI app, Alembic migrations, backup tool, tests
   frontend/            React + TypeScript + Vite + Tailwind, nginx image, tests
   scripts/             setup, test, backup, restore, cleanup, worker (.ps1 and .sh)
-  docs/                architecture, portability, security, GitHub, CI/CD, containers, infrastructure, cloud emulators
+  docs/                architecture, portability, security, GitHub, CI/CD, containers, infrastructure, cloud emulators, scanning and audit
   .github/workflows/   runs ATLAS's own tests on GitHub
   backups/             backup archives (git-ignored)
 ```
@@ -114,8 +114,8 @@ atlas/
 | 5 | Terraform and Ansible | **done** |
 | 6 | AWS, Azure, GCP (local emulators) | **done** |
 | 7 | Kubernetes (local K3s) | **done** |
-| 8 | Monitoring and logs | |
-| 9 | Security scanning and audit logs | |
+| 8 | Monitoring and logs | **done** |
+| 9 | Security scanning and audit logs | **done** |
 | 10 | Documentation and release | |
 
 ## Troubleshooting

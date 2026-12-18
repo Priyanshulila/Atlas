@@ -185,6 +185,13 @@ export type CloudInfo = {
   }[];
   environments: { key: string; label: string; tool: string }[];
 };
+export type Monitoring = {
+  components: { name: string; up: boolean }[];
+  running: boolean;
+  grafana_port: number;
+  alerts: { name: string; severity: string | null; state: string; summary: string | null; active_since: string | null }[];
+};
+export type MonitoringLogs = { services: string[]; lines: { time: string; line: string }[] };
 export type Cluster = {
   running: boolean;
   taken_at: string | null;
@@ -212,6 +219,48 @@ export type IacRun = {
   finished_at: string | null;
   log: string | null;
 };
+export type Finding = {
+  kind: string;
+  severity: string;
+  id: string | null;
+  title: string | null;
+  target: string | null;
+  line?: number | null;
+  commit?: string | null;
+  package?: string | null;
+  installed?: string | null;
+  fixed?: string | null;
+};
+export type Scan = {
+  id: string;
+  kind: "secrets" | "dependencies" | "image";
+  ref: string | null;
+  commit_sha: string | null;
+  status: string;
+  summary: string | null;
+  counts: Record<string, number> | null;
+  passed: boolean | null;
+  error: string | null;
+  queued_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  findings: Finding[] | null;
+  log: string | null;
+};
+export type Scans = { worker_online: boolean; has_repository: boolean; has_image: boolean; scans: Scan[] };
+export type AuditEvent = {
+  seq: number;
+  at: string;
+  actor_email: string | null;
+  action: string;
+  project_id: string | null;
+  status: number | null;
+  ip: string | null;
+  detail: Record<string, unknown>;
+};
+export type AuditPage = { events: AuditEvent[]; next_before: number | null };
+export type AuditVerification = { ok: boolean; checked: number; first_bad_seq: number | null; head_hash: string };
+
 export type Iac = {
   worker_online: boolean;
   has_repository: boolean;
@@ -359,9 +408,33 @@ export const api = {
         method: "POST",
       }),
   },
+  monitoring: {
+    get: () => request<Monitoring>("/monitoring"),
+    logs: (service: string, contains: string) => {
+      const query = new URLSearchParams({ limit: "200" });
+      if (service) query.set("service", service);
+      if (contains.trim()) query.set("contains", contains.trim());
+      return request<MonitoringLogs>(`/monitoring/logs?${query}`);
+    },
+  },
   cloud: {
     get: () => request<CloudInfo>("/cloud"),
     cluster: () => request<Cluster>("/cloud/kubernetes"),
+  },
+  scans: {
+    get: (id: string) => request<Scans>(`/projects/${id}/scans`),
+    start: (id: string, kind: Scan["kind"]) => request<Scan>(`/projects/${id}/scans`, json("POST", { kind })),
+    detail: (id: string, scanId: string) => request<Scan>(`/projects/${id}/scans/${scanId}`),
+  },
+  audit: {
+    list: (before: number | null, contains: string, actor: string) => {
+      const query = new URLSearchParams({ limit: "50" });
+      if (before) query.set("before", String(before));
+      if (contains.trim()) query.set("contains", contains.trim());
+      if (actor.trim()) query.set("actor", actor.trim());
+      return request<AuditPage>(`/audit?${query}`);
+    },
+    verify: () => request<AuditVerification>("/audit/verify"),
   },
   iac: {
     get: (id: string) => request<Iac>(`/projects/${id}/iac`),

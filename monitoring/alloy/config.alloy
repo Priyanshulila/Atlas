@@ -1,0 +1,34 @@
+// Reads the JSON log files Docker writes for every container, labels each line with the compose
+// service name, and sends it to Loki. It does not use the Docker socket.
+local.file_match "containers" {
+  path_targets = [{"__path__" = "/var/lib/docker/containers/*/*-json.log"}]
+}
+
+loki.source.file "containers" {
+  targets    = local.file_match.containers.targets
+  forward_to = [loki.process.docker.receiver]
+}
+
+loki.process "docker" {
+  stage.json {
+    expressions = { log = "log", stream = "stream", attrs = "attrs" }
+  }
+  stage.json {
+    source      = "attrs"
+    expressions = { service = "\"com.docker.compose.service\"", project = "\"com.docker.compose.project\"" }
+  }
+  // Containers outside a compose project (deployed apps) have no service label and stay unlabelled.
+  stage.labels {
+    values = { service = "", stream = "" }
+  }
+  stage.output {
+    source = "log"
+  }
+  forward_to = [loki.write.default.receiver]
+}
+
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

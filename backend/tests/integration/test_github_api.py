@@ -92,7 +92,7 @@ class FakeGitHub:
 def clean_state():
     init.migrate()
     with clients.get_engine().begin() as connection:
-        connection.execute(text("TRUNCATE projects, users CASCADE"))
+        connection.execute(text("TRUNCATE projects, users, audit_events CASCADE"))
     clients.get_redis().flushdb()
 
 

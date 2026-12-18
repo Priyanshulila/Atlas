@@ -11,6 +11,7 @@ import {
 } from "../api";
 import { Button, Card, ErrorText, Field, errorMessage } from "../ui";
 import InfrastructureSection from "./Infrastructure";
+import SecuritySection from "./Security";
 import PipelineSection from "./Pipeline";
 
 const STATE_COLOR: Record<string, string> = {
@@ -369,6 +370,8 @@ export default function ProjectDetailPage({ projectId }: { projectId: string }) 
           />
 
           <InfrastructureSection projectId={projectId} canEdit={canEdit} />
+
+          <SecuritySection projectId={projectId} canEdit={canEdit} />
         </>
       )}
     </div>

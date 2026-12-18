@@ -19,10 +19,10 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
-from app.models import Build, ContainerCommand, Deployment, IacRun
+from app.models import Build, ContainerCommand, Deployment, IacRun, ScanRun
 from app.services import clients, containers, kube, pipeline
 from app.services import db as database
-from app.services.iac_runner import IacRunner
+from app.services.scan_runner import ScanRunner
 
 logger = logging.getLogger("atlas.worker")
 POLL_SECONDS = 2
@@ -31,10 +31,10 @@ INVENTORY_SECONDS = 5
 
 def claim_next(
     db: Session,
-) -> tuple[type[Build] | type[Deployment] | type[ContainerCommand] | type[IacRun], uuid.UUID] | None:
+) -> tuple[type[Build] | type[Deployment] | type[ContainerCommand] | type[IacRun] | type[ScanRun], uuid.UUID] | None:
     """Marks the oldest queued job as running. Safe with several workers (SKIP LOCKED)."""
     # A rollback or a stop should not wait behind a long build.
-    for model in (Deployment, ContainerCommand, IacRun, Build):
+    for model in (Deployment, ContainerCommand, IacRun, ScanRun, Build):
         row = db.scalar(
             select(model)
             .where(model.status == "queued")
@@ -53,7 +53,7 @@ def claim_next(
 def recover_interrupted(db: Session) -> int:
     """Jobs left 'running' by a worker that died cannot be resumed: mark them failed."""
     count = 0
-    for model in (Build, Deployment, ContainerCommand, IacRun):
+    for model in (Build, Deployment, ContainerCommand, IacRun, ScanRun):
         result = db.execute(
             update(model)
             .where(model.status == "running")
@@ -69,7 +69,7 @@ def recover_interrupted(db: Session) -> int:
 
 
 def clean_workspace() -> None:
-    for pattern in ("build-*", "iac-*"):
+    for pattern in ("build-*", "iac-*", "scan-*"):
         for leftover in Path(get_settings().worker_dir).glob(pattern):
             shutil.rmtree(leftover, ignore_errors=True)
 
@@ -83,7 +83,7 @@ def heartbeat(stop: threading.Event) -> None:
         stop.wait(10)
 
 
-def inventory(stop: threading.Event, runner: IacRunner) -> None:
+def inventory(stop: threading.Event, runner: ScanRunner) -> None:
     """Publishes the container list on its own thread, so it stays fresh during long builds."""
     while not stop.is_set():
         try:
@@ -110,7 +110,7 @@ def main() -> None:
         signal.signal(signum, lambda *_: stop.set())
 
     factory = database._factory()
-    runner = IacRunner(factory)
+    runner = ScanRunner(factory)
     with factory() as session:
         interrupted = recover_interrupted(session)
     if interrupted:
@@ -135,6 +135,7 @@ def main() -> None:
                 Deployment: runner.run_deployment,
                 ContainerCommand: runner.run_container_command,
                 IacRun: runner.run_iac,
+                ScanRun: runner.run_scan,
             }
             handlers[model](job_id)
             logger.info("finished %s %s in %.0fs", model.__tablename__, job_id, time.monotonic() - started)

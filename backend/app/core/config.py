@@ -53,6 +53,22 @@ class Settings(BaseSettings):
     iac_timeout_seconds: int = Field(default=1800, ge=10)
     iac_plan_max_age_hours: int = Field(default=24, ge=1)
 
+    # Phase 9. Scanner images (pinned by digest) and limits.
+    gitleaks_image: str = "ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f"
+    trivy_image: str = "aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36"
+    trivy_cache_volume: str = "atlas-trivy-cache"
+    scan_timeout_seconds: int = Field(default=1200, ge=10)
+    scan_history_depth: int = Field(default=200, ge=1)
+    scan_max_image_bytes: int = Field(default=2_000_000_000, ge=1)
+
+    # Phase 8 (monitoring, optional). /metrics answers only to this token and is off when it is empty.
+    metrics_token: SecretStr = SecretStr("")
+    grafana_port: int = 3000
+    prometheus_url: str = "http://prometheus:9090"
+    alertmanager_url: str = "http://alertmanager:9093"
+    loki_url: str = "http://loki:3100"
+    grafana_url: str = "http://grafana:3000"
+
     @property
     def reserved_ports(self) -> set[int]:
         return {int(p) for p in self.atlas_reserved_ports.split(",") if p.strip().isdigit()}

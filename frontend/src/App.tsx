@@ -2,9 +2,11 @@ import { useEffect, useState } from "react";
 import type { ReactElement } from "react";
 
 import { AuthProvider, useAuth } from "./auth";
+import AuditPage from "./pages/Audit";
 import AuthPage from "./pages/AuthPage";
 import CloudPage from "./pages/Cloud";
 import ContainersPage from "./pages/Containers";
+import MonitoringPage from "./pages/Monitoring";
 import OverviewPage from "./pages/Overview";
 import ProjectDetailPage from "./pages/ProjectDetail";
 import ProjectsPage from "./pages/Projects";
@@ -28,8 +30,10 @@ const PAGES: Page[] = [
     element: (param) =>
       param ? <ProjectDetailPage key={param} projectId={param} /> : <ProjectsPage />,
   },
+  { id: "monitoring", label: "Monitoring", element: () => <MonitoringPage /> },
   { id: "cloud", label: "Cloud", element: () => <CloudPage /> },
   { id: "containers", label: "Containers", adminOnly: true, element: () => <ContainersPage /> },
+  { id: "audit", label: "Audit log", adminOnly: true, element: () => <AuditPage /> },
   { id: "users", label: "Users", adminOnly: true, element: () => <UsersPage /> },
 ];
 

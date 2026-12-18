@@ -82,6 +82,24 @@ Known risks in Phase 0, what is done about them, and what is left.
 | Argument injection | Commands are argument lists. Folder/playbook/inventory are validated relative paths (no `..`, no leading `-`, symlinks out of the repository refused). The Ansible playbook name is passed as an argument, never inside the shell text | |
 | Cloud credentials | None are accepted or stored in Phase 5 | Phase 6 |
 
+## Scanning and audit log (Phase 9)
+
+| Risk | Handling | Left to do |
+|---|---|---|
+| Scanner runs untrusted code or reads the host | Scanners only read files: throw-away volume, no host mounts, no Docker socket, capabilities dropped, `no-new-privileges`, memory/CPU/process limits, images pinned by digest | Gitleaks/Trivy are parsers of untrusted input; keep the pins current |
+| Scan results leaking secrets | Gitleaks `--redact`; only rule, file, line and commit are kept; findings and logs are passed through the token redactor | |
+| Unauthorised scans or reading of results | Starting needs developer/admin on the project; any signed-in user can read results (as with builds) | Per-project read restrictions |
+| Silent tampering with the record of who did what | Append-only table (database trigger refuses UPDATE/DELETE), SHA-256 hash chain, advisory-lock serialised writes, admin-only verify endpoint | Off-box anchoring of the head hash; a database superuser can still rewrite everything |
+| Secrets ending up in the audit log | Bodies, queries and headers are never recorded; details are short plain values; sign-ins record the e-mail only | |
+| Audit write failing | The request continues and the failure is logged (availability over completeness) | Optional strict mode |
+| Scan verdict mistaken for a gate | The UI says it is advice; nothing is blocked | Policy gates on deployments |
+
+See [SCANNING.md](SCANNING.md). Rows marked "Phase 9" in the tables above are now covered by the audit log (role changes, sign-in attempts) and Gitleaks scans; Gitleaks in CI, encrypted backups, key rotation and image signing are still open.
+
+## Monitoring (Phase 8)
+
+Token-protected `/metrics`, internal-only Prometheus/Loki/Alertmanager, Grafana on loopback with a generated password, admin-only log viewer. Table and limits: [MONITORING.md](MONITORING.md#security). Known gap: alerts notify nobody until you configure a receiver; logs can contain whatever services print.
+
 ## Kubernetes (Phase 7)
 
 The K3s container is **privileged**, the only one in ATLAS. Mitigations (baseline Pod Security, unpublished API, separate network, loopback-only NodePort, human approval) and what they do not cover are listed in [KUBERNETES.md](KUBERNETES.md#security-read-this). Known gap: no NetworkPolicy enforcement, quotas or image provenance checks for what is deployed.

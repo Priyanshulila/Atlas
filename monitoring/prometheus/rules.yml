@@ -1,0 +1,42 @@
+groups:
+  - name: atlas
+    rules:
+      - alert: AtlasApiDown
+        expr: up{job="atlas-backend"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: The ATLAS API does not answer Prometheus.
+      - alert: AtlasDependencyDown
+        expr: atlas_dependency_up == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.name }} is not reachable from the API."
+      - alert: AtlasJobsWaitingWithoutWorker
+        expr: atlas_queue_depth > 0 and atlas_worker_up == 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: Jobs are queued but the build worker is not running (scripts/worker start).
+      - alert: AtlasHighErrorRate
+        expr: >
+          sum(rate(atlas_http_requests_total{status_class="5xx"}[5m]))
+          / sum(rate(atlas_http_requests_total[5m])) > 0.05
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: More than 5% of API requests fail with a server error.
+      - alert: AtlasSlowApi
+        expr: >
+          histogram_quantile(0.95, sum by (le) (rate(atlas_http_request_duration_seconds_bucket[5m]))) > 2
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: The 95th percentile API response time is above 2 seconds.
+      - alert: ContainerHighCpu
+        expr: atlas_container_cpu_percent > 90
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.name }} has used more than 90% of a CPU core for 10 minutes."

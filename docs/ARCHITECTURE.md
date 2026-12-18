@@ -89,6 +89,14 @@ core/crypto.py                    Fernet encryption for tokens and webhook secre
 - Tables: `repositories` (one per project, cascade-deleted with it), `commits` (unique per repository and SHA), `github_deployments` (unique per repository and GitHub deployment id).
 - Only `https://api.github.com` is contacted, and the repository name in the URL is validated first (no SSRF, no path tricks).
 
+## Scanning and audit log (Phase 9)
+
+Scans are a fifth job kind in the worker's PostgreSQL queue (`scan_runs`): the worker runs Gitleaks or Trivy in a hardened throw-away container (same pattern as IaC runs) and stores counts and a capped, secret-free findings list. The audit log is `audit_events`, written by a middleware after every mutating API call plus explicit sign-in events; rows are chained by SHA-256 and protected by a trigger against UPDATE/DELETE. See [SCANNING.md](SCANNING.md).
+
+## Monitoring (Phase 8)
+
+Optional Compose profile `monitoring` on an internal network: Prometheus scrapes the API's token-protected `/metrics`; Alloy tails Docker's log files into Loki; Alertmanager groups alerts; Grafana (the only published port, loopback) shows a provisioned dashboard. The API reads Prometheus and Loki for the Monitoring page. See [MONITORING.md](MONITORING.md).
+
 ## Kubernetes (Phase 7)
 
 Optional Compose profile `k8s`: one K3s container (privileged, own network, API unpublished, baseline Pod Security enforced). Kubernetes is a third IaC target tool: the worker copies the manifests into the K3s container and runs `kubectl diff` / `apply` / `delete` with `docker exec`. The worker also publishes a reduced cluster snapshot (`atlas:cluster` in Redis) that the Cloud page reads. See [KUBERNETES.md](KUBERNETES.md).
