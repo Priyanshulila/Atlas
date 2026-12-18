@@ -410,16 +410,15 @@ test("connecting shows the webhook secret once", async () => {
   fireEvent.change(await screen.findByLabelText(/Repository \(owner/), {
     target: { value: "octo/app" },
   });
-  // After connecting, the repository exists on the next load.
+  // After connecting, the repository exists on the next load. Only the repository calls change:
+  // every other request keeps its normal answer, because the sections that appear load their own data.
+  const usual = fetchMock.getMockImplementation()!;
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     const ok = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-    if (url.endsWith("/auth/me")) return ok(user("admin"));
-    if (url.endsWith("/projects/p1"))
-      return ok({ id: "p1", name: "Payments", description: "", owner_id: "u1", owner_name: "x", can_modify: true, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" });
     if (url.endsWith("/repository") && init?.method === "POST")
       return ok({ ...connectedRepo, webhook_secret: "s3cret-shown-once" }, 201);
     if (url.endsWith("/repository")) return ok(connectedRepo);
-    return ok([]);
+    return usual(url, init);
   });
   fireEvent.click(screen.getByRole("button", { name: "Connect" }));
   expect(await screen.findByText("s3cret-shown-once")).toBeDefined();
