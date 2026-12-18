@@ -10,6 +10,7 @@ import {
   type Repository,
 } from "../api";
 import { Button, Card, ErrorText, Field, errorMessage } from "../ui";
+import InfrastructureSection from "./Infrastructure";
 import PipelineSection from "./Pipeline";
 
 const STATE_COLOR: Record<string, string> = {
@@ -366,6 +367,8 @@ export default function ProjectDetailPage({ projectId }: { projectId: string }) 
             canEdit={canEdit}
             defaultBranch={repository.default_branch}
           />
+
+          <InfrastructureSection projectId={projectId} canEdit={canEdit} />
         </>
       )}
     </div>

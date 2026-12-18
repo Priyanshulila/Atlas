@@ -68,6 +68,34 @@ Known risks in Phase 0, what is done about them, and what is left.
 | Showing stale data as live | A snapshot older than 20 s is reported as "not available" | |
 | Races with deployments | No start/stop while a deployment is queued or running; one command per project at a time (database-enforced) | |
 
+## Infrastructure as code (Phase 5)
+
+| Risk | Handling | Left to do |
+|---|---|---|
+| Applying something nobody reviewed | An apply is only queued from a succeeded plan with changes that is still the newest run of its target and under 24 h old, with the plan's digest sent back. Destroys also need the target name typed. Tested for each refusal | Second-reviewer approval |
+| Applying different code than was reviewed | The apply fetches the planned commit and fails if the checkout differs; the stored plan's digest is re-checked; Terraform applies the saved plan file with no `-auto-approve`, and rejects it if the state changed | |
+| IaC code attacking the host | Tool runs in a throw-away container: no capabilities, `no-new-privileges`, memory/CPU/process limits, 30 min limit, no Docker socket, only its own volume. Code can still use the network. **Only run trusted repositories** | Network policy, rootless Docker |
+| ATLAS secrets reaching the tool | The tool container gets no ATLAS environment and no tokens (asserted in tests) | |
+| State exposure | Terraform state (may contain secrets) is stored encrypted in PostgreSQL, restored only into the run's volume, never logged. A committed `terraform.tfstate` is ignored | State encryption is tied to `ENCRYPTION_KEY` |
+| Losing track of created resources | State is saved even after a failed apply; an unreadable state after success fails the run and keeps the old one | |
+| Concurrent runs corrupting state | One unfinished run per target (database-enforced) | |
+| Argument injection | Commands are argument lists. Folder/playbook/inventory are validated relative paths (no `..`, no leading `-`, symlinks out of the repository refused). The Ansible playbook name is passed as an argument, never inside the shell text | |
+| Cloud credentials | None are accepted or stored in Phase 5 | Phase 6 |
+
+## Kubernetes (Phase 7)
+
+The K3s container is **privileged**, the only one in ATLAS. Mitigations (baseline Pod Security, unpublished API, separate network, loopback-only NodePort, human approval) and what they do not cover are listed in [KUBERNETES.md](KUBERNETES.md#security-read-this). Known gap: no NetworkPolicy enforcement, quotas or image provenance checks for what is deployed.
+
+## Cloud emulators (Phase 6)
+
+| Risk | Handling | Left to do |
+|---|---|---|
+| Real cloud credentials | None are accepted, stored or passed. Emulator settings are fixed dummies (`test`, `fake-local-token`) | Encrypted per-project credentials, personal accounts only, if real clouds are wanted |
+| Terraform reaching ATLAS through the emulator network | Emulators have their own network; PostgreSQL, Redis and the API are not on it | |
+| Emulators exposed to the LAN | No ports published, all capabilities dropped, `no-new-privileges`, memory limits, images pinned by digest | |
+| Running against the wrong place | An environment is fixed at creation; a run fails if its emulator is not running | |
+| False confidence from emulators | Documented: they approximate the real services | Testing against a real account |
+
 ## Network exposure
 
 | Risk | Handling |

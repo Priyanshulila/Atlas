@@ -89,6 +89,18 @@ core/crypto.py                    Fernet encryption for tokens and webhook secre
 - Tables: `repositories` (one per project, cascade-deleted with it), `commits` (unique per repository and SHA), `github_deployments` (unique per repository and GitHub deployment id).
 - Only `https://api.github.com` is contacted, and the repository name in the URL is validated first (no SSRF, no path tricks).
 
+## Kubernetes (Phase 7)
+
+Optional Compose profile `k8s`: one K3s container (privileged, own network, API unpublished, baseline Pod Security enforced). Kubernetes is a third IaC target tool: the worker copies the manifests into the K3s container and runs `kubectl diff` / `apply` / `delete` with `docker exec`. The worker also publishes a reduced cluster snapshot (`atlas:cluster` in Redis) that the Cloud page reads. See [KUBERNETES.md](KUBERNETES.md).
+
+## Multi-cloud emulation (Phase 6)
+
+Optional Compose profile `cloud`: Moto (AWS), fake-gcs-server (Google Cloud Storage) and Azurite (Azure blobs) on a separate `atlas-cloud` network. A Terraform target with an environment runs its containers on that network with fixed dummy settings, after the worker confirms the emulator is running (label `atlas.cloud`). The API reads emulator state from the worker's container snapshot. See [CLOUD.md](CLOUD.md).
+
+## Infrastructure as code (Phase 5)
+
+`iac_targets`, `iac_runs` and `iac_states` (encrypted Terraform state) live in PostgreSQL. The worker's `IacRunner` takes queued runs, checks out the code, creates a throw-away volume, copies files in with `docker cp`, and runs Terraform or Ansible in a hardened container. Plans are stored encrypted; an apply must reference a plan and its digest. Details: [INFRASTRUCTURE.md](INFRASTRUCTURE.md).
+
 ## Container management (Phase 4)
 
 The API has no Docker access. The worker writes a snapshot of `docker ps` and `docker stats` to Redis (key `atlas:containers`, 30 s expiry) and executes `container_commands` rows (start/stop) from PostgreSQL after re-checking the container's labels. Details and the reasoning against a socket proxy: [CONTAINERS.md](CONTAINERS.md).

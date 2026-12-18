@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 
 import { AuthProvider, useAuth } from "./auth";
 import AuthPage from "./pages/AuthPage";
+import CloudPage from "./pages/Cloud";
 import ContainersPage from "./pages/Containers";
 import OverviewPage from "./pages/Overview";
 import ProjectDetailPage from "./pages/ProjectDetail";
@@ -27,6 +28,7 @@ const PAGES: Page[] = [
     element: (param) =>
       param ? <ProjectDetailPage key={param} projectId={param} /> : <ProjectsPage />,
   },
+  { id: "cloud", label: "Cloud", element: () => <CloudPage /> },
   { id: "containers", label: "Containers", adminOnly: true, element: () => <ContainersPage /> },
   { id: "users", label: "Users", adminOnly: true, element: () => <UsersPage /> },
 ];

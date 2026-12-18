@@ -214,6 +214,80 @@ class Deployment(Base):
     build: Mapped[Build] = relationship(lazy="joined")
 
 
+class IacTarget(Base):
+    """A Terraform directory or an Ansible playbook in the project's repository."""
+
+    __tablename__ = "iac_targets"
+    __table_args__ = (
+        CheckConstraint("tool IN ('terraform', 'ansible', 'kubernetes')", name="ck_iac_targets_tool"),
+        UniqueConstraint("project_id", "name", name="uq_iac_targets_name"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(40))
+    tool: Mapped[str] = mapped_column(String(20))
+    directory: Mapped[str] = mapped_column(String(200), default=".", server_default=".")
+    playbook: Mapped[str | None] = mapped_column(String(200))  # ansible only
+    inventory: Mapped[str | None] = mapped_column(String(200))  # ansible only
+    environment: Mapped[str] = mapped_column(String(20), default="none", server_default="none")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class IacState(Base):
+    """Terraform state, encrypted. Kept here so it survives the worker's throw-away workspaces."""
+
+    __tablename__ = "iac_states"
+
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("iac_targets.id", ondelete="CASCADE"), primary_key=True
+    )
+    data_encrypted: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class IacRun(Base):
+    """A plan or an apply. An apply points at the plan that was approved."""
+
+    __tablename__ = "iac_runs"
+    __table_args__ = (
+        CheckConstraint("action IN ('plan', 'apply')", name="ck_iac_runs_action"),
+        CheckConstraint(
+            "status IN ('queued', 'running', 'succeeded', 'failed')", name="ck_iac_runs_status"
+        ),
+        # One unfinished run per target: also serialises access to the Terraform state.
+        Index(
+            "uq_iac_runs_one_active",
+            "target_id",
+            unique=True,
+            postgresql_where=text("status IN ('queued', 'running')"),
+        ),
+        Index("ix_iac_runs_project_queued", "project_id", "queued_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    target_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("iac_targets.id", ondelete="CASCADE"))
+    action: Mapped[str] = mapped_column(String(10))
+    destroy: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    ref: Mapped[str] = mapped_column(String(250))
+    commit_sha: Mapped[str | None] = mapped_column(String(64))
+    plan_run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("iac_runs.id", ondelete="SET NULL"))
+    requested_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    status: Mapped[str] = mapped_column(String(20), default="queued", server_default="queued")
+    has_changes: Mapped[bool | None] = mapped_column(Boolean)  # plans only
+    summary: Mapped[str | None] = mapped_column(String(200))
+    plan_digest: Mapped[str | None] = mapped_column(String(64))
+    plan_encrypted: Mapped[str | None] = mapped_column(Text, deferred=True)  # terraform plan file
+    error: Mapped[str | None] = mapped_column(String(500))
+    log: Mapped[str] = mapped_column(Text, default="", server_default="")
+    queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class ContainerCommand(Base):
     """A start or stop of the container ATLAS deployed for a project. Run by the worker."""
 

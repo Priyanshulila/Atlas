@@ -11,7 +11,7 @@ Assert-EnvFile
 if ($Volumes -and -not $Yes) {
     throw '-Volumes permanently deletes the database, Redis and MinIO data. Add -Yes to confirm.'
 }
-$composeArgs = @('--profile', 'tools', '--profile', 'test', '--profile', 'ci', 'down', '--remove-orphans')
+$composeArgs = @('--profile', 'tools', '--profile', 'test', '--profile', 'ci', '--profile', 'cloud', '--profile', 'k8s', 'down', '--remove-orphans')
 if ($Volumes) { $composeArgs += '--volumes' }
 Invoke-Compose @composeArgs
 

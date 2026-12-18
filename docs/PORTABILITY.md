@@ -15,7 +15,7 @@ generated fresh on the new machine. Nothing else is needed.
 | `.env` and passwords | **Not moved** | New random secrets are generated on the new machine. Optionally copy `ENCRYPTION_KEY` by hand (below). |
 | Docker volumes | **Never copied or committed** | Rebuilt by restore |
 | Build/deployment history, pipeline settings | Backup archive (PostgreSQL) | The ghcr.io token in it is encrypted with `ENCRYPTION_KEY` |
-| Docker images and running deployed apps | **Not moved** | Pushed images can be pulled again by digest; local-only images must be rebuilt. Deployed apps are started again by pressing **Deploy** on the new computer ([CICD.md](CICD.md)). The build worker is off by default and must be started there with `scripts/worker`. |
+| Docker images and running deployed apps | **Not moved** | Pushed images can be pulled again by digest; local-only images must be rebuilt. Deployed apps are started again by pressing **Deploy** on the new computer ([CICD.md](CICD.md)). The build worker is off by default and must be started there with `scripts/worker`. The local cloud emulators ([CLOUD.md](CLOUD.md)) are off by default too (`scripts/cloud`); their data is in memory and is never part of a backup. |
 
 Why not move `.env`? Passwords are only needed to open the databases, and restore creates them anew
 under the new passwords (`--no-owner --no-privileges`). The exception is **`ENCRYPTION_KEY`**: GitHub

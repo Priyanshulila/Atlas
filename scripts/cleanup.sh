@@ -17,7 +17,7 @@ require_env
 if $volumes && ! $yes; then
   die "--volumes permanently deletes the database, Redis and MinIO data. Add --yes to confirm."
 fi
-args=(--profile tools --profile test --profile ci down --remove-orphans)
+args=(--profile tools --profile test --profile ci --profile cloud --profile k8s down --remove-orphans)
 if $volumes; then args+=(--volumes); fi
 docker compose "${args[@]}"
 

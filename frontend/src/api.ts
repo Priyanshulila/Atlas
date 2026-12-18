@@ -153,6 +153,72 @@ export type ProjectContainer = {
   last: ContainerCommand | null;
 };
 
+export type IacTarget = {
+  id: string;
+  name: string;
+  tool: "terraform" | "ansible" | "kubernetes";
+  directory: string;
+  playbook: string | null;
+  inventory: string | null;
+  environment: string;
+  has_state: boolean;
+  busy: boolean;
+};
+export type IacTargetInput = {
+  name: string;
+  tool: "terraform" | "ansible" | "kubernetes";
+  directory: string;
+  playbook: string | null;
+  inventory: string | null;
+  environment: string;
+};
+export type CloudInfo = {
+  available: boolean;
+  emulators: {
+    cloud: string;
+    name: string;
+    software: string;
+    terraform: boolean;
+    note: string;
+    running: boolean;
+    state: string | null;
+  }[];
+  environments: { key: string; label: string; tool: string }[];
+};
+export type Cluster = {
+  running: boolean;
+  taken_at: string | null;
+  nodes: { name: string; ready: boolean; version: string | null }[];
+  deployments: { namespace: string; name: string; ready: number; desired: number }[];
+  pods: { namespace: string; name: string; phase: string; ready: boolean; restarts: number }[];
+  pods_total: number;
+};
+export type IacRun = {
+  id: string;
+  target_id: string;
+  action: "plan" | "apply";
+  destroy: boolean;
+  ref: string;
+  commit_sha: string | null;
+  plan_run_id: string | null;
+  status: "queued" | "running" | "succeeded" | "failed";
+  has_changes: boolean | null;
+  summary: string | null;
+  plan_digest: string | null;
+  approvable: boolean;
+  error: string | null;
+  queued_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  log: string | null;
+};
+export type Iac = {
+  worker_online: boolean;
+  has_repository: boolean;
+  targets: IacTarget[];
+  runs: IacRun[];
+};
+
 export type Overview = { projects: number; users: number | null };
 
 export type ServiceHealth = { status: "up" | "down"; latency_ms: number };
@@ -292,6 +358,30 @@ export const api = {
       request<Deployment>(`/projects/${id}/pipeline/deployments/${deploymentId}/rollback`, {
         method: "POST",
       }),
+  },
+  cloud: {
+    get: () => request<CloudInfo>("/cloud"),
+    cluster: () => request<Cluster>("/cloud/kubernetes"),
+  },
+  iac: {
+    get: (id: string) => request<Iac>(`/projects/${id}/iac`),
+    createTarget: (id: string, target: IacTargetInput) =>
+      request<IacTarget>(`/projects/${id}/iac/targets`, json("POST", target)),
+    deleteTarget: (id: string, targetId: string, discardState = false) =>
+      request<void>(`/projects/${id}/iac/targets/${targetId}${discardState ? "?discard_state=true" : ""}`, {
+        method: "DELETE",
+      }),
+    plan: (id: string, targetId: string, ref: string, destroy: boolean) =>
+      request<IacRun>(
+        `/projects/${id}/iac/targets/${targetId}/plan`,
+        json("POST", { ref: ref || null, destroy }),
+      ),
+    apply: (id: string, targetId: string, planId: string, planDigest: string, confirmName: string | null) =>
+      request<IacRun>(
+        `/projects/${id}/iac/targets/${targetId}/apply`,
+        json("POST", { plan_id: planId, plan_digest: planDigest, confirm_name: confirmName }),
+      ),
+    run: (id: string, runId: string) => request<IacRun>(`/projects/${id}/iac/runs/${runId}`),
   },
   containers: {
     list: () => request<ContainerList>("/containers"),

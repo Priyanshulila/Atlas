@@ -40,6 +40,9 @@ beforeEach(() => {
   };
   containerFixture = { available: true, container: null, pending: null, last: null };
   hostFixture = { available: true, age_seconds: 2, containers: [] };
+  iacFixture = { worker_online: true, has_repository: true, targets: [], runs: [] };
+  clusterFixture = { running: false, taken_at: null, nodes: [], deployments: [], pods: [], pods_total: 0 };
+  iacLog = "Plan: 1 to add, 0 to change, 0 to destroy.";
 });
 afterEach(() => {
   cleanup();
@@ -207,10 +210,70 @@ let hostFixture: { available: boolean; age_seconds: number | null; containers: o
   containers: [],
 };
 
+const iacTarget = (name: string, tool = "terraform", hasState = false) => ({
+  id: `t-${name}`,
+  name,
+  tool,
+  directory: "infra",
+  playbook: tool === "ansible" ? "site.yml" : null,
+  inventory: null,
+  environment: "none",
+  has_state: hasState,
+  busy: false,
+});
+const iacRun = (id: string, targetName: string, fields: object = {}) => ({
+  id,
+  target_id: `t-${targetName}`,
+  action: "plan",
+  destroy: false,
+  ref: "main",
+  commit_sha: "abcdef1234567890abcdef1234567890abcdef12",
+  plan_run_id: null,
+  status: "succeeded",
+  has_changes: true,
+  summary: "1 to add, 0 to change, 0 to destroy",
+  plan_digest: "d".repeat(64),
+  approvable: false,
+  error: null,
+  queued_at: "2026-12-15T10:00:00Z",
+  started_at: "2026-12-15T10:00:01Z",
+  finished_at: "2026-12-15T10:00:30Z",
+  log: null,
+  ...fields,
+});
+let iacFixture: { worker_online: boolean; has_repository: boolean; targets: object[]; runs: object[] } = {
+  worker_online: true,
+  has_repository: true,
+  targets: [],
+  runs: [],
+};
+let iacLog = "";
+let cloudFixture: object = {
+  available: true,
+  emulators: [
+    { cloud: "aws", name: "AWS", software: "Moto", terraform: true, note: "S3 and more.", running: true, state: "running" },
+    { cloud: "gcp", name: "Google Cloud", software: "fake-gcs-server", terraform: true, note: "Storage only.", running: false, state: null },
+    { cloud: "azure", name: "Azure", software: "Azurite", terraform: false, note: "Blob data API only.", running: false, state: null },
+  ],
+  environments: [
+    { key: "aws-local", label: "AWS (Moto)", tool: "terraform" },
+    { key: "gcp-local", label: "Google Cloud Storage (fake-gcs-server)", tool: "terraform" },
+    { key: "k8s-local", label: "Kubernetes (K3s)", tool: "kubernetes" },
+  ],
+};
+let clusterFixture: object = { running: false, taken_at: null, nodes: [], deployments: [], pods: [], pods_total: 0 };
+
 function repoApi(role: string, repo: object | null) {
   sessionStorage.setItem("atlas.token", "token");
   return stubApi((url, init) => {
     if (url.endsWith("/auth/me")) return { body: user(role) };
+    if (url.endsWith("/cloud")) return { body: cloudFixture };
+    if (url.endsWith("/cloud/kubernetes")) return { body: clusterFixture };
+    if (url.endsWith("/iac")) return { body: iacFixture };
+    if (url.includes("/iac/runs/"))
+      return { body: { ...(iacFixture.runs[0] as object), log: role === "viewer" ? null : iacLog } };
+    if (url.endsWith("/plan") || url.endsWith("/apply"))
+      return { status: 202, body: iacRun("new", "network", { action: url.endsWith("/apply") ? "apply" : "plan", status: "queued" }) };
     if (url.endsWith("/containers")) return { body: hostFixture };
     if (url.endsWith("/container") && init?.method !== "POST") return { body: containerFixture };
     if (url.endsWith("/container/stop") || url.endsWith("/container/start"))
@@ -563,6 +626,213 @@ test("only administrators get the Containers page", async () => {
   render(<App />);
   expect(await screen.findByRole("heading", { name: "Overview" })).toBeDefined();
   expect(screen.queryByRole("link", { name: "Containers" })).toBeNull();
+});
+
+const waitingPlan = (fields: object = {}) =>
+  iacRun("r1", "network", { approvable: true, ...fields });
+
+test("targets and runs are listed, and Plan sends a request", async () => {
+  iacFixture.targets = [iacTarget("network")];
+  iacFixture.runs = [iacRun("r0", "network")];
+  const fetchMock = repoApi("admin", connectedRepo);
+  window.location.hash = "#/projects/p1";
+  render(<App />);
+  expect(await screen.findByText("1 to add, 0 to change, 0 to destroy", { exact: false })).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Plan" }));
+  await waitFor(() =>
+    expect(
+      fetchMock.mock.calls.some(
+        ([url, init]) => String(url).endsWith("/iac/targets/t-network/plan") && init?.method === "POST",
+      ),
+    ).toBe(true),
+  );
+  // No destroy option without state, and no apply without a reviewed plan.
+  expect(screen.queryByRole("button", { name: "Plan destroy" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Approve/ })).toBeNull();
+});
+
+test("a plan cannot be approved before its log has been opened, then sends the digest", async () => {
+  iacFixture.targets = [iacTarget("network")];
+  iacFixture.runs = [waitingPlan()];
+  const fetchMock = repoApi("admin", connectedRepo);
+  vi.stubGlobal("confirm", vi.fn(() => true));
+  window.location.hash = "#/projects/p1";
+  render(<App />);
+  const approve = (await screen.findByRole("button", { name: "Approve and apply" })) as HTMLButtonElement;
+  expect(approve.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Log" }));
+  expect(await screen.findByText("Plan: 1 to add, 0 to change, 0 to destroy.")).toBeDefined();
+  await waitFor(() => expect(approve.disabled).toBe(false));
+  fireEvent.click(approve);
+  await waitFor(() => {
+    const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/iac/targets/t-network/apply"));
+    expect(call).toBeDefined();
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+      plan_id: "r1",
+      plan_digest: "d".repeat(64),
+      confirm_name: null,
+    });
+  });
+});
+
+test("declining the confirmation applies nothing", async () => {
+  iacFixture.targets = [iacTarget("network")];
+  iacFixture.runs = [waitingPlan()];
+  const fetchMock = repoApi("admin", connectedRepo);
+  vi.stubGlobal("confirm", vi.fn(() => false));
+  window.location.hash = "#/projects/p1";
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Log" }));
+  const approve = screen.getByRole("button", { name: "Approve and apply" }) as HTMLButtonElement;
+  await waitFor(() => expect(approve.disabled).toBe(false));
+  fireEvent.click(approve);
+  expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/apply"))).toBe(false);
+});
+
+test("a destroy plan needs the target name typed in and is labelled clearly", async () => {
+  iacFixture.targets = [iacTarget("network", "terraform", true)];
+  iacFixture.runs = [waitingPlan({ destroy: true, summary: "0 to add, 0 to change, 4 to destroy" })];
+  const fetchMock = repoApi("admin", connectedRepo);
+  vi.stubGlobal("confirm", vi.fn(() => true));
+  window.location.hash = "#/projects/p1";
+  render(<App />);
+  expect(await screen.findByText("This plan DESTROYS infrastructure.")).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Log" }));
+  const approve = screen.getByRole("button", { name: "Approve and destroy" }) as HTMLButtonElement;
+  await screen.findByText("Plan: 1 to add, 0 to change, 0 to destroy.");
+  expect(approve.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText("Type network to confirm"), { target: { value: "netwrk" } });
+  expect(approve.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText("Type network to confirm"), { target: { value: "network" } });
+  expect(approve.disabled).toBe(false);
+  fireEvent.click(approve);
+  await waitFor(() => {
+    const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/apply"));
+    expect(JSON.parse(String(call?.[1]?.body)).confirm_name).toBe("network");
+  });
+});
+
+test("viewers see targets and runs but no controls, digests or logs", async () => {
+  iacFixture.targets = [iacTarget("network")];
+  iacFixture.runs = [waitingPlan({ plan_digest: null })];
+  repoApi("viewer", connectedRepo);
+  window.location.hash = "#/projects/p1";
+  render(<App />);
+  expect(await screen.findByText("1 to add, 0 to change, 0 to destroy", { exact: false })).toBeDefined();
+  expect(screen.queryByRole("button", { name: /^(Plan|Remove|Log|Approve)/ })).toBeNull();
+  expect(screen.queryByText("Add a target")).toBeNull();
+});
+
+test("a missing worker is explained, and failed runs show their error", async () => {
+  iacFixture.worker_online = false;
+  iacFixture.targets = [iacTarget("web", "ansible")];
+  iacFixture.runs = [iacRun("r2", "web", { status: "failed", error: "ansible-playbook failed (exit code 2). Check the log.", has_changes: null, summary: null })];
+  repoApi("admin", connectedRepo);
+  window.location.hash = "#/projects/p1";
+  render(<App />);
+  expect(await screen.findByText(/worker is not running, so plans and applies will wait/)).toBeDefined();
+  expect(screen.getByText(/ansible-playbook failed \(exit code 2\)/)).toBeDefined();
+});
+
+test("adding an Ansible target sends the playbook", async () => {
+  const fetchMock = repoApi("admin", connectedRepo);
+  window.location.hash = "#/projects/p1";
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText(/^Name \(lowercase/), { target: { value: "web" } });
+  fireEvent.change(screen.getByLabelText("Tool"), { target: { value: "ansible" } });
+  fireEvent.change(await screen.findByLabelText(/^Playbook/), { target: { value: "site.yml" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add target" }));
+  await waitFor(() => {
+    const call = fetchMock.mock.calls.find(
+      ([url, init]) => String(url).endsWith("/iac/targets") && init?.method === "POST",
+    );
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ name: "web", tool: "ansible", playbook: "site.yml" });
+  });
+});
+
+test("the Cloud page shows which emulators run and that Azure cannot be used from Terraform", async () => {
+  repoApi("viewer", null);
+  window.location.hash = "#/cloud";
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: "Cloud" })).toBeDefined();
+  expect(await screen.findByText("running")).toBeDefined();
+  expect(screen.getByText("Cannot be used from Terraform targets.")).toBeDefined();
+  expect(screen.getByText(/Storage only\./)).toBeDefined();
+});
+
+test("the Cloud page says when the emulators' state is unknown", async () => {
+  cloudFixture = { ...(cloudFixture as object), available: false };
+  repoApi("admin", null);
+  window.location.hash = "#/cloud";
+  render(<App />);
+  expect(await screen.findByText(/it is not running, so the state of the emulators is unknown/)).toBeDefined();
+  expect(screen.getAllByText("unknown")).toHaveLength(3);
+});
+
+test("a Terraform target can be added on a local emulator", async () => {
+  const fetchMock = repoApi("admin", connectedRepo);
+  window.location.hash = "#/projects/p1";
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText(/^Name \(lowercase/), { target: { value: "bucket" } });
+  fireEvent.change(await screen.findByLabelText("Where it runs"), { target: { value: "aws-local" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add target" }));
+  await waitFor(() => {
+    const call = fetchMock.mock.calls.find(
+      ([url, init]) => String(url).endsWith("/iac/targets") && init?.method === "POST",
+    );
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ name: "bucket", tool: "terraform", environment: "aws-local" });
+  });
+});
+
+test("the Cloud page says how to start the cluster when it is not running", async () => {
+  repoApi("viewer", null);
+  window.location.hash = "#/cloud";
+  render(<App />);
+  expect(await screen.findByText(/Start the cluster with/)).toBeDefined();
+});
+
+test("the Cloud page lists deployments and pods of the running cluster", async () => {
+  clusterFixture = {
+    running: true,
+    taken_at: "2026-12-17T10:00:00+00:00",
+    nodes: [{ name: "n1", ready: true, version: "v1.34.1" }],
+    deployments: [{ namespace: "demo", name: "web", ready: 1, desired: 2 }],
+    pods: [{ namespace: "demo", name: "web-1", phase: "Running", ready: true, restarts: 2 }],
+    pods_total: 1,
+  };
+  repoApi("viewer", null);
+  window.location.hash = "#/cloud";
+  render(<App />);
+  expect(await screen.findByText("demo/web")).toBeDefined();
+  expect(screen.getByText("1/2 ready")).toBeDefined();
+  expect(screen.getByText("Running · 2 restarts")).toBeDefined();
+});
+
+test("a Kubernetes target is added on the local cluster", async () => {
+  const fetchMock = repoApi("admin", connectedRepo);
+  window.location.hash = "#/projects/p1";
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText(/^Name \(lowercase/), { target: { value: "web" } });
+  fireEvent.change(screen.getByLabelText("Tool"), { target: { value: "kubernetes" } });
+  expect(screen.queryByLabelText("Where it runs")).toBeNull();
+  fireEvent.change(screen.getByLabelText(/Folder with the YAML manifests/), { target: { value: "k8s" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add target" }));
+  await waitFor(() => {
+    const call = fetchMock.mock.calls.find(
+      ([url, init]) => String(url).endsWith("/iac/targets") && init?.method === "POST",
+    );
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+      name: "web", tool: "kubernetes", directory: "k8s", environment: "k8s-local",
+    });
+  });
+});
+
+test("a target on an emulator is labelled", async () => {
+  iacFixture.targets = [{ ...iacTarget("bucket"), environment: "aws-local" }];
+  repoApi("admin", connectedRepo);
+  window.location.hash = "#/projects/p1";
+  render(<App />);
+  expect(await screen.findByText("AWS (Moto) (local)")).toBeDefined();
 });
 
 test("an expired session returns to the sign-in form", async () => {

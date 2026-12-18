@@ -54,6 +54,7 @@ def container(name, state="running", managed=False, project_id=None, **extra):
         "managed": managed,
         "project_id": project_id,
         "compose_project": None,
+        "cloud": None,
         "cpu_percent": 1.5 if state == "running" else None,
         "memory_bytes": 10 * 1024**2 if state == "running" else None,
         "memory_limit_bytes": 512 * 1024**2 if state == "running" else None,

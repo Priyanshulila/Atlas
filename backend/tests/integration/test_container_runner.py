@@ -125,7 +125,7 @@ def test_inventory_lists_containers_and_publishes_them(runner, docker):
     ident = "abcdef123456"
     docker.output[("docker", "ps")] = [
         "\t".join([ident, "atlas-app-x", "app:1", "running", "Up 1 minute", "", "2026-12-15", "true",
-                   str(uuid.uuid4()), ""])
+                   str(uuid.uuid4()), "", ""])
     ]
     docker.output[("docker", "stats")] = [f"{ident}\t2.50%\t20MiB / 512MiB"]
     snapshot = runner.collect_inventory()

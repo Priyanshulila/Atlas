@@ -25,6 +25,10 @@ x-backend-env: &backend-env
   BUILD_TIMEOUT_SECONDS: ${BUILD_TIMEOUT_SECONDS:-1200}
   TEST_TIMEOUT_SECONDS: ${TEST_TIMEOUT_SECONDS:-600}
   PUSH_TIMEOUT_SECONDS: ${PUSH_TIMEOUT_SECONDS:-900}
+  TERRAFORM_IMAGE: ${TERRAFORM_IMAGE:-hashicorp/terraform:1.13}
+  ANSIBLE_IMAGE: ${ANSIBLE_IMAGE:-python:3.13-slim-trixie}
+  IAC_TIMEOUT_SECONDS: ${IAC_TIMEOUT_SECONDS:-1800}
+  CLOUD_NETWORK: ${CLOUD_NETWORK:-atlas-cloud}
 
 x-logging: &logging
   driver: json-file
@@ -155,6 +159,75 @@ services:
     read_only: true
     logging: *logging
 
+  # Local stand-ins for AWS, Azure and Google Cloud (Phase 6). Off by default; start them with
+  # scripts/cloud. They live on their own network, which Terraform runs join; ATLAS's own
+  # services are not on it. Nothing is published to the host and data is lost when they stop.
+  moto:
+    profiles: ["cloud"]
+    image: ${MOTO_IMAGE:-motoserver/moto@sha256:9d6a02f85c40484818cece7a5f54cb27ca4a5eabcfe395c8da1462dcd4997219}
+    restart: unless-stopped
+    labels:
+      atlas.cloud: aws
+    networks: [cloud]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    logging: *logging
+
+  fake-gcs:
+    profiles: ["cloud"]
+    image: ${FAKE_GCS_IMAGE:-fsouza/fake-gcs-server@sha256:797ce226d62f947c009dc40246b30cfb456b8473d8241407f9d6f2c04e4d69ef}
+    command: ["-scheme", "http", "-port", "4443", "-public-host", "fake-gcs:4443"]
+    restart: unless-stopped
+    labels:
+      atlas.cloud: gcp
+    networks: [cloud]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    logging: *logging
+
+  azurite:
+    profiles: ["cloud"]
+    image: ${AZURITE_IMAGE:-mcr.microsoft.com/azure-storage/azurite@sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec}
+    command: ["azurite-blob", "--blobHost", "0.0.0.0", "--skipApiVersionCheck", "--location", "/tmp/azurite"]
+    restart: unless-stopped
+    labels:
+      atlas.cloud: azure
+    networks: [cloud]
+    tmpfs:
+      - /tmp:size=256m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    logging: *logging
+
+  # A one-node Kubernetes cluster (K3s) for Kubernetes targets (Phase 7). Off by default; start it
+  # with scripts/k8s. It must run privileged (it runs containers itself), so it is the one place
+  # in ATLAS where that is the case: see docs/KUBERNETES.md. Its API is not published anywhere; only
+  # the worker reaches it (docker exec). NodePort 30080 is published on this computer only.
+  k3s:
+    profiles: ["k8s"]
+    image: ${K3S_IMAGE:-rancher/k3s@sha256:5e0707cfd1239b358ef73f3254bc3eadc027dd30cd5ec6ca41e29e47652a1b8c}
+    command:
+      - server
+      - --disable=traefik
+      - --disable=metrics-server
+      - --disable=servicelb
+      - --kube-apiserver-arg=admission-control-config-file=/etc/atlas/admission.yaml
+    privileged: true
+    restart: "no"
+    labels:
+      atlas.cloud: k8s
+    tmpfs: [/run, /var/run]
+    volumes:
+      - ./k8s/admission.yaml:/etc/atlas/admission.yaml:ro
+    ports:
+      - "127.0.0.1:${K8S_NODEPORT_PORT:-8480}:30080"
+    networks: [k8s]
+    mem_limit: 2g
+    logging: *logging
+
   # One-off services, only started on request (docker compose run).
   tools:
     profiles: ["tools"]
@@ -205,3 +278,7 @@ networks:
   data:
     internal: true
   web:
+  k8s:
+  # Not internal: Terraform has to download providers. Fixed name so the worker can find it.
+  cloud:
+    name: ${CLOUD_NETWORK:-atlas-cloud}

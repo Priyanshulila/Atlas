@@ -10,8 +10,8 @@ PROJECT = str(uuid.uuid4())
 
 def ps_line(ident="abc123def456", name="web", image="nginx:1", state="running", status="Up 2 hours",
             ports="127.0.0.1:18080->80/tcp", created="2026-12-15 09:00:00 +0000 UTC",
-            managed="", project="", compose=""):
-    return "\t".join([ident, name, image, state, status, ports, created, managed, project, compose])
+            managed="", project="", compose="", cloud=""):
+    return "\t".join([ident, name, image, state, status, ports, created, managed, project, compose, cloud])
 
 
 @pytest.mark.parametrize(
@@ -60,6 +60,17 @@ def test_a_managed_label_other_than_true_does_not_count():
 def test_a_garbage_project_label_is_dropped_not_trusted():
     (row,) = containers.parse_ps(ps_line(managed="true", project="../../etc"))
     assert row["managed"] is True and row["project_id"] is None
+
+
+def test_cloud_emulators_are_recognised_by_their_label_only():
+    rows = containers.parse_ps("\n".join([
+        ps_line(name="moto", cloud="aws"),
+        ps_line(name="x", cloud="gcp"),
+        ps_line(name="y", cloud="azure"),
+        ps_line(name="z", cloud="something-else"),
+        ps_line(name="plain"),
+    ]))
+    assert [r["cloud"] for r in rows] == ["aws", "gcp", "azure", None, None]
 
 
 def test_malformed_lines_are_skipped():

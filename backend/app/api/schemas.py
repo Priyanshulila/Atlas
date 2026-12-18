@@ -223,6 +223,68 @@ class PipelineOut(BaseModel):
     current_deployment: DeploymentOut | None
 
 
+Short = Annotated[str, StringConstraints(max_length=200, strip_whitespace=True)]
+
+
+class IacTargetIn(BaseModel):
+    name: Annotated[str, StringConstraints(max_length=40, strip_whitespace=True)]
+    tool: Annotated[str, StringConstraints(max_length=20)]
+    directory: Short = "."
+    playbook: Short | None = None
+    inventory: Short | None = None
+    environment: Annotated[str, StringConstraints(max_length=20)] = "none"
+
+
+class StartPlan(BaseModel):
+    ref: Annotated[str, StringConstraints(max_length=250, strip_whitespace=True)] | None = None
+    destroy: bool = False
+
+
+class StartApply(BaseModel):
+    plan_id: uuid.UUID
+    plan_digest: Annotated[str, StringConstraints(max_length=128)]
+    confirm_name: Annotated[str, StringConstraints(max_length=40)] | None = None
+
+
+class IacRunOut(BaseModel):
+    id: uuid.UUID
+    target_id: uuid.UUID
+    action: str
+    destroy: bool
+    ref: str
+    commit_sha: str | None
+    plan_run_id: uuid.UUID | None
+    status: str
+    has_changes: bool | None
+    summary: str | None
+    plan_digest: str | None  # only for people who can approve
+    approvable: bool
+    error: str | None
+    queued_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    log: str | None
+
+
+class IacTargetOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    tool: str
+    directory: str
+    playbook: str | None
+    inventory: str | None
+    environment: str
+    has_state: bool
+    busy: bool
+
+
+class IacOut(BaseModel):
+    worker_online: bool
+    has_repository: bool
+    targets: list[IacTargetOut]
+    runs: list[IacRunOut]
+
+
 class ContainerOut(BaseModel):
     id: str
     name: str
@@ -234,6 +296,7 @@ class ContainerOut(BaseModel):
     managed: bool  # deployed by ATLAS: the only containers ATLAS will start or stop
     project_id: uuid.UUID | None
     compose_project: str | None
+    cloud: str | None = None  # "aws", "gcp" or "azure" for the local emulators
     cpu_percent: float | None
     memory_bytes: int | None
     memory_limit_bytes: int | None

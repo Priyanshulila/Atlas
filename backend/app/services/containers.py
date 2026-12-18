@@ -28,6 +28,7 @@ STALE_AFTER_SECONDS = 20
 PS_FORMAT = (
     "{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.State}}\t{{.Status}}\t{{.Ports}}\t{{.CreatedAt}}"
     '\t{{.Label "atlas.managed"}}\t{{.Label "atlas.project"}}\t{{.Label "com.docker.compose.project"}}'
+    '\t{{.Label "atlas.cloud"}}'
 )
 STATS_FORMAT = "{{.ID}}\t{{.CPUPerc}}\t{{.MemUsage}}"
 
@@ -79,9 +80,9 @@ def parse_ps(output: str) -> list[dict[str, Any]]:
     rows = []
     for line in output.splitlines():
         parts = line.split("\t")
-        if len(parts) != 10:
+        if len(parts) != 11:
             continue
-        ident, name, image, state, status, ports, created, managed, project, compose = parts
+        ident, name, image, state, status, ports, created, managed, project, compose, cloud = parts
         rows.append(
             {
                 "id": ident,
@@ -94,6 +95,7 @@ def parse_ps(output: str) -> list[dict[str, Any]]:
                 "managed": managed == "true",
                 "project_id": _project_id(project) if managed == "true" else None,
                 "compose_project": compose or None,
+                "cloud": cloud if cloud in ("aws", "gcp", "azure", "k8s") else None,
                 "cpu_percent": None,
                 "memory_bytes": None,
                 "memory_limit_bytes": None,

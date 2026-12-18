@@ -45,6 +45,13 @@ class Settings(BaseSettings):
     test_timeout_seconds: int = Field(default=600, ge=10)
     push_timeout_seconds: int = Field(default=900, ge=10)
     worker_dir: str = "/work"
+    # Phase 5. Images used to run IaC tools; set in .env to change versions.
+    terraform_image: str = "hashicorp/terraform:1.13"
+    ansible_image: str = "python:3.13-slim-trixie"
+    ansible_core_requirement: str = "ansible-core>=2.19,<2.20"
+    cloud_network: str = "atlas-cloud"
+    iac_timeout_seconds: int = Field(default=1800, ge=10)
+    iac_plan_max_age_hours: int = Field(default=24, ge=1)
 
     @property
     def reserved_ports(self) -> set[int]:
