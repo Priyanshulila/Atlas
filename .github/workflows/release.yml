@@ -1,0 +1,42 @@
+# Publishes the ATLAS images to ghcr.io when a version tag such as v1.0.0 is pushed.
+# It uses only the token GitHub gives each run; no secrets need to be added.
+name: release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag must match the version in the code
+        run: grep -q "version=\"${GITHUB_REF_NAME#v}\"" backend/app/main.py
+      - name: Sign in to ghcr.io
+        env:
+          TOKEN: ${{ github.token }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Build and push
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}" # ghcr.io names must be lower case
+          version="${GITHUB_REF_NAME#v}"
+          for part in backend:backend:runtime worker:backend:worker frontend:frontend:runtime; do
+            IFS=: read -r name context target <<<"$part"
+            image="ghcr.io/$owner/atlas-$name"
+            docker build --target "$target" \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              -t "$image:$version" "$context"
+            docker push "$image:$version"
+          done

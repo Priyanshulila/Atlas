@@ -39,6 +39,6 @@ The **Audit log** page (administrators only) lists every change made through the
 - **Tamper evidence.** Each entry stores the SHA-256 of its own content and the hash of the entry before it. The database refuses `UPDATE` and `DELETE` on the table by trigger, and **Verify integrity** (or `GET /api/v1/audit/verify`) re-computes the whole chain and names the first entry that does not match. A person with full database access can still disable the trigger and rewrite the whole chain; to detect that, note the *latest fingerprint* shown after verification somewhere outside ATLAS and compare later.
 - **Failures never block work.** If an entry cannot be written, the request still succeeds and the error goes to the server log. (Strict mode would make an outage of the audit table an outage of ATLAS.)
 - **Retention.** Entries are kept forever; there is no delete or export function. A backup (`scripts/backup`) contains them because it contains the database.
-- **IP addresses** are those the API sees; behind a reverse proxy this is the proxy unless it is configured to forward the client address.
+- **IP addresses** are those the API sees; in the default install this is a Docker-internal address, because the dashboard reaches the API through nginx and ports are published on this computer only. Do not read it as the person's real address.
 
 API: `GET /api/v1/audit?before=&limit=&actor=&contains=&project_id=` (newest first, paged by `next_before`) and `GET /api/v1/audit/verify`.

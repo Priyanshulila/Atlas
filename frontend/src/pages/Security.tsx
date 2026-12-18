@@ -48,7 +48,7 @@ function Detail({ projectId, scan }: { projectId: string; scan: Scan }) {
                   {f.title ? ` – ${f.title}` : ""}
                   {f.package ? ` (${f.package} ${f.installed ?? ""})` : ""}
                 </td>
-                <td className="pr-3 break-all">
+                <td className="min-w-32 pr-3 wrap-anywhere">
                   {f.target}
                   {f.line ? `:${f.line}` : ""}
                   {f.commit ? ` @${f.commit}` : ""}
@@ -120,7 +120,7 @@ export default function SecuritySection({ projectId, canEdit }: { projectId: str
       </div>
       <ErrorText message={error} />
       {!data.worker_online && (
-        <p className="text-sm text-amber-400">The worker is not running, so scans will wait. Start it with the setup script's worker option.</p>
+        <p className="text-sm text-amber-400">The worker is not running, so scans will wait. Start it with scripts/worker (see docs/CICD.md).</p>
       )}
       <ul className="space-y-2">
         {KINDS.map(({ kind, label, help }) => {

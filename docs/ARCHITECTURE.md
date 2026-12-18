@@ -27,12 +27,12 @@
 
 | Component | Responsibility | Why this choice |
 |---|---|---|
-| `frontend` | UI. Phase 0: a status page that shows real health data. | React, TypeScript, Vite, Tailwind as specified |
-| `backend` | REST API, business logic, migrations, integrations (later phases) | FastAPI gives validation and OpenAPI docs for free |
-| `postgres` | System of record: users, projects, deployments, audit log (later) | Transactions and relational integrity |
+| `frontend` | Single-page dashboard served by nginx, which also proxies the API. | React, TypeScript, Vite, Tailwind as specified |
+| `backend` | REST API, business logic, migrations, integrations | FastAPI gives validation and OpenAPI docs for free |
+| `postgres` | System of record: users, projects, deployments, scans, audit log | Transactions and relational integrity |
 | `redis` | Login throttling and the worker heartbeat. (The job queue is PostgreSQL, so jobs survive restarts.) | Fast, ephemeral |
 | `worker` (profile `ci`) | Runs queued builds, deployments and start/stop commands with git and the Docker CLI, and publishes the container list (every 5 s) to Redis. Off by default; uses the Docker socket. | Same backend code, separate image stage, see [CICD.md](CICD.md) |
-| `minio` | Object storage for build artifacts and backups | S3 API, so cloud S3 can replace it later |
+| `minio` | Object storage (included in backups) | S3 API, so cloud S3 can replace it later |
 | `tools` (profile) | One-off backup/restore runs, using the backend image | One tested implementation for all operating systems |
 | `backend-test`, `frontend-test` (profile) | Test runners | Tests run in the same images as production |
 
@@ -127,19 +127,6 @@ worker.py              `python -m app.worker`: claims queued jobs from PostgreSQ
 - **The one running version** is the latest `succeeded` deployment whose `superseded_at` is empty. A successful deployment marks the previous one superseded; a failed one that restored the old version changes nothing.
 - **Testability:** the runner takes the executor as a parameter. Tests use a fake git/Docker that records every command, so the commands, their order, their flags and the absence of secrets in them are asserted without running Docker.
 - Tables: `pipeline_settings` (one per project), `builds`, `deployments`, all cascade-deleted with the project.
-
-## Planned layout by phase
-
-Only the folders marked "now" exist. The rest are created in the phase that needs them.
-
-```
-backend/app/services/integrations/   docker, aws, azure, gcp, kubernetes  (github exists since phase 2)
-infra/terraform/                     phase 5
-infra/ansible/                       phase 5
-deploy/kubernetes/                   phase 7
-monitoring/                          Prometheus, Grafana, Loki, Alertmanager config (phase 8)
-.github/workflows/                   CI, GHCR publishing, Trivy, Gitleaks (phases 3, 9)
-```
 
 ## Health checks
 

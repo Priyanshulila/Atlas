@@ -3,6 +3,7 @@ Prometheus / Alertmanager / Loki / Grafana containers (docker compose profile ``
 
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated
 
 import httpx
@@ -67,12 +68,15 @@ def _up(url: str) -> bool:
 @router.get("/monitoring", response_model=MonitoringOut)
 def get_monitoring(_: CurrentUser):
     s = get_settings()
-    components = [
-        Component(name="Prometheus", up=_up(f"{s.prometheus_url}/-/ready")),
-        Component(name="Alertmanager", up=_up(f"{s.alertmanager_url}/-/ready")),
-        Component(name="Loki", up=_up(f"{s.loki_url}/ready")),
-        Component(name="Grafana", up=_up(f"{s.grafana_url}/api/health")),
-    ]
+    probes = {
+        "Prometheus": f"{s.prometheus_url}/-/ready",
+        "Alertmanager": f"{s.alertmanager_url}/-/ready",
+        "Loki": f"{s.loki_url}/ready",
+        "Grafana": f"{s.grafana_url}/api/health",
+    }
+    # In parallel: looking up a service that is not running takes a few seconds each.
+    with ThreadPoolExecutor(len(probes)) as pool:
+        components = [Component(name=n, up=up) for n, up in zip(probes, pool.map(_up, probes.values()), strict=True)]
     alerts: list[Alert] = []
     if components[0].up:
         try:

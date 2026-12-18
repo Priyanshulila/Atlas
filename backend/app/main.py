@@ -21,7 +21,7 @@ _bearer = HTTPBearer(auto_error=False)
 
 def create_app() -> FastAPI:
     configure_logging(get_settings().log_level)
-    app = FastAPI(title="ATLAS API", version="0.8.0")
+    app = FastAPI(title="ATLAS API", version="1.0.0")
 
     @app.middleware("http")
     async def measure(request: Request, call_next):

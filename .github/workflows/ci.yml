@@ -1,13 +1,19 @@
-# Runs ATLAS's own test suite on GitHub. It needs no secrets and can only read the repository.
+# Runs ATLAS's own tests and security scans on GitHub. It needs no secrets and can only read the
+# repository. The release workflow calls it too, so nothing is published unless it passes.
 name: tests
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
+
+env:
+  GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+  TRIVY_IMAGE: aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 
 jobs:
   test:
@@ -18,3 +24,17 @@ jobs:
       # Builds the test images and runs the frontend and backend suites in a throw-away
       # Compose project. setup generates a temporary .env with random secrets.
       - run: bash scripts/test.sh
+
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the secret scan reads the whole history
+      - name: Secrets in the code and its history
+        run: docker run --rm -v "$PWD:/repo:ro" "$GITLEAKS_IMAGE" git --redact --no-banner /repo
+      - name: Vulnerable dependencies and risky configuration
+        run: >
+          docker run --rm -v "$PWD:/work:ro" "$TRIVY_IMAGE" fs --scanners vuln,misconfig
+          --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress /work

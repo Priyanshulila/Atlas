@@ -1,13 +1,13 @@
 # Security and portability risks
 
-Known risks in Phase 0, what is done about them, and what is left.
+Known risks, what is done about them, and what is left. ATLAS 1.0 is meant for one trusted computer or team, not for the public internet.
 
 ## Secrets
 
 | Risk | Handling | Left to do |
 |---|---|---|
-| Secrets committed to Git | `.env` is git-ignored; `.env.example` holds placeholders only; setup generates 192-bit random secrets | Gitleaks in CI (Phase 9) |
-| Secrets in backups | Settings are copied through an allow-list; a test asserts the database password is not in the manifest | Encrypt archives (Phase 9) |
+| Secrets committed to Git | `.env` is git-ignored; `.env.example` holds placeholders only; setup generates 192-bit random secrets | |
+| Secrets in backups | Settings are copied through an allow-list; a test asserts the database password is not in the manifest | Encrypt archives |
 | Secrets in logs or API errors | Settings use `SecretStr`; health errors are logged, never returned | Structured log redaction |
 | `.env` readable by others | Created `0600` on Linux/macOS | Windows relies on the user profile ACL |
 | Reusing this machine | Everything lives in `atlas/`; no global config is changed | Use a personal Git identity (`git config user.email` inside the repo) before committing |
@@ -17,11 +17,11 @@ Known risks in Phase 0, what is done about them, and what is left.
 | Risk | Handling | Left to do |
 |---|---|---|
 | Stolen password database | argon2id hashes, unique salt per password | |
-| Password guessing | 12-character minimum; 5 failures per email lock it for 15 minutes; identical errors and timing for unknown emails | Per-IP limits and CAPTCHA-free alerting (Phase 9 audit log) |
+| Password guessing | 12-character minimum; 5 failures per email lock it for 15 minutes; identical errors and timing for unknown emails | Per-IP limits and alerting; attempts are in the audit log |
 | Lock-out abuse | Someone who knows an email can lock that account for 15 minutes. Accepted trade-off: per-IP limits are unreliable behind a proxy. | Per-IP limit once TLS and a trusted proxy exist |
 | Token theft | Short lifetime, held in `sessionStorage` (cleared when the tab closes), strict CSP so injected scripts cannot load | Move to an httpOnly cookie plus CSRF protection if XSS risk grows |
 | Token reuse after logout | **Logout only deletes the browser copy.** A copied token stays valid until it expires (60 min) unless the account is deactivated. | Token revocation list in Redis |
-| Privilege escalation | Roles enforced on the server on every request; users cannot edit their own role through any endpoint but the admin one; last admin protected | Audit log of role changes (Phase 9) |
+| Privilege escalation | Roles enforced on the server on every request; users cannot edit their own role through any endpoint but the admin one; last admin protected | Role changes are in the audit log |
 | Open registration | The first account is admin, so register before exposing the port. `REGISTRATION_ENABLED=false` closes it. | |
 | Forged tokens | HS256 with a 192-bit secret; `alg: none`, expired, unsigned and wrongly-signed tokens are rejected (tested) | Secret rotation procedure |
 | Secret handling | `JWT_SECRET` lives in `.env`, is not in backups. After a restore elsewhere, everyone signs in again. | |
@@ -30,7 +30,7 @@ Known risks in Phase 0, what is done about them, and what is left.
 
 | Risk | Handling | Left to do |
 |---|---|---|
-| Token theft from the database or a backup | Encrypted with Fernet (AES-128-CBC + HMAC); key is in `.env`, not in the database or backups. A stolen backup alone does not reveal tokens. | Key rotation procedure; moving to a secrets manager (Phase 9) |
+| Token theft from the database or a backup | Encrypted with Fernet (AES-128-CBC + HMAC); key is in `.env`, not in the database or backups. A stolen backup alone does not reveal tokens. | Key rotation procedure; moving to a secrets manager |
 | Token exposure through the API or logs | Never returned; error messages come from a fixed list and a test asserts the token is absent from them | |
 | Over-privileged token | Docs ask for a fine-grained, single-repository, read-only token with an expiry. ATLAS cannot enforce this; it is the user's choice. | Warn if a classic token (`ghp_`) with broad scopes is used |
 | Forged webhooks | HMAC-SHA256 per repository, constant-time compare, identical 401 for all failures, 5 MB limit | Replay protection using `X-GitHub-Delivery` ids |
@@ -54,7 +54,7 @@ Known risks in Phase 0, what is done about them, and what is left.
 | Port hijacking | ATLAS's own ports and ports below 1024 are refused; one port per project (unique index) | |
 | Runaway builds | Time limits per step (20/10/15 minutes), log cap (300 KB), one unfinished build per project (database-enforced) | Disk quotas for images and build cache |
 | Forged "build now" via webhook | Only a correctly signed push to the exact configured branch queues a build, of exactly the pushed commit. Deleted branches (all-zero commit) and tags are ignored. | |
-| Rollback to an image that changed | Pushed images are deployed by digest, not by tag | Signing images (Phase 9) |
+| Rollback to an image that changed | Pushed images are deployed by digest, not by tag | Signing images |
 
 ## Container management (Phase 4)
 
@@ -94,7 +94,7 @@ Known risks in Phase 0, what is done about them, and what is left.
 | Audit write failing | The request continues and the failure is logged (availability over completeness) | Optional strict mode |
 | Scan verdict mistaken for a gate | The UI says it is advice; nothing is blocked | Policy gates on deployments |
 
-See [SCANNING.md](SCANNING.md). Rows marked "Phase 9" in the tables above are now covered by the audit log (role changes, sign-in attempts) and Gitleaks scans; Gitleaks in CI, encrypted backups, key rotation and image signing are still open.
+See [SCANNING.md](SCANNING.md). ATLAS's own repository is scanned by Gitleaks and Trivy in GitHub Actions.
 
 ## Monitoring (Phase 8)
 
@@ -123,7 +123,7 @@ The K3s container is **privileged**, the only one in ATLAS. Mitigations (baselin
 | Redis without password | `--requirepass` is set |
 | Clickjacking / sniffing on the UI | nginx sends CSP, `X-Frame-Options`, `nosniff`, `no-referrer` |
 
-Left: TLS (needed before anything leaves localhost), rate limiting and CORS (Phase 1 with authentication).
+Left: TLS (needed before anything leaves localhost) and request rate limiting beyond the login throttle.
 
 ## Containers
 
@@ -133,10 +133,12 @@ Left: TLS (needed before anything leaves localhost), rate limiting and CORS (Pha
 
 ## Known limitations
 
-1. **MinIO image supply.** The official `minio/minio` images are no longer available on Docker Hub or Quay, and the upstream community project is no longer actively released. ATLAS uses Chainguard's build, pinned by digest, which is the best maintained free option found on 2026-12-15. If that digest is ever removed, set `MINIO_IMAGE` in `.env` to another S3-compatible image. The backend only uses the S3 API through the `minio` Python SDK, so Garage, SeaweedFS or real S3 are drop-in replacements by changing one client factory. Decide before Phase 3 whether to keep MinIO.
-2. **Admin credentials everywhere.** The backend connects as the PostgreSQL owner and as the MinIO root user. Phase 1 should add a least-privilege database role and a scoped MinIO service account.
-3. **No TLS.** Localhost only.
-4. **Backups are unencrypted** (see above).
-5. **LocalStack.** The Phase 6 plan named LocalStack. Its free edition was announced to require an account token (verify the current terms), which would conflict with "no mandatory paid or account-bound services". Phase 6 will use Moto (AWS), Azurite (Azure) and fake-gcs-server (GCP) instead, unless you decide otherwise.
-6. **Docker socket.** The worker holds it (see the tables above), so it remains root-equivalent on the host. Phase 4 did not add a socket proxy: proxies filter by API endpoint, not by container, so allowing start/stop would also allow creating privileged containers. Instead the API has no socket and the worker runs a fixed set of commands, restricted to labelled containers. The worker stays opt-in.
-7. **Terraform and cloud credentials (Phases 5-6)** must only ever be your personal accounts, and are never stored in plain text.
+1. **Docker socket.** The worker holds it, so it is root-equivalent on the host. It is off by default, the API has no socket, and the worker runs a fixed set of commands. A socket proxy was rejected: proxies filter by API endpoint, not by container, so allowing start/stop would also allow creating privileged containers.
+2. **Privileged K3s.** The optional Kubernetes container runs privileged.
+3. **No TLS, no multi-factor authentication, no password reset.** Ports are published on localhost only; do not expose them as they are.
+4. **Broad service credentials.** The backend connects as the PostgreSQL owner and the MinIO root user.
+5. **Backups are unencrypted** and contain all data.
+6. **MinIO image supply.** The official images are no longer published, so ATLAS pins Chainguard's build by digest. `MINIO_IMAGE` in `.env` can point at another S3-compatible image.
+7. **Cloud support is emulated.** No real cloud credentials are accepted or stored.
+8. **Alerts notify nobody** until an Alertmanager receiver is configured.
+9. **Audit log.** A database superuser can rewrite it; note the fingerprint elsewhere to detect that.

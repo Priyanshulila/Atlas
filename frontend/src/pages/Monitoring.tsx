@@ -85,6 +85,7 @@ export default function MonitoringPage() {
         <p className="text-sm text-slate-400">Metrics, alerts and logs from Prometheus, Alertmanager, Loki and Grafana.</p>
       </header>
       <ErrorText message={error} />
+      {!data && !error && <p className="text-sm text-slate-400">Checking the monitoring services…</p>}
       {data && !data.running && (
         <Card>
           <p className="text-sm text-slate-400">

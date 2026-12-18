@@ -43,8 +43,8 @@ This briefly stops the frontend and API (so database and objects agree), writes
 Check the archive with `tar -tzf backups/atlas-backup-*.tar.gz`: you should see `manifest.json`,
 `postgres.dump` and `objects/…`.
 
-**The archive contains all your data unencrypted** (later phases: user records, password hashes,
-stored integration metadata). Copy it by USB stick or an encrypted channel and delete it afterwards.
+**The archive contains all your data unencrypted** (user records, password hashes,
+encrypted tokens and state, logs). Copy it by USB stick or an encrypted channel and delete it afterwards.
 Never put it in Git, which `.gitignore` also prevents.
 
 Also push your code: `git push`.
